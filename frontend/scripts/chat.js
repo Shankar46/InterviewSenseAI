@@ -1,5 +1,4 @@
 // frontend/scripts/chat.js
-// FIXED: _streamText() is now actually called after response.
 // FIXED: Study uses ENDPOINTS.STUDY, Career uses ENDPOINTS.CAREER — no mixing.
 // FIXED: Messages saved to DB after each turn for cross-device persistence.
 
@@ -33,7 +32,7 @@ const Chat = (() => {
 
     isSending = true; sendBtnEl.disabled = true;
 
-    const displayText = text || "📎 Document uploaded";
+    const displayText = text || "Document uploaded";
     Store.addMessage(chatId, "user", displayText);
     Store.addMessage(chatId, "assistant", "__loading__");
     UI.renderMessages(Store.getMessages(chatId), mode);
@@ -77,9 +76,9 @@ const Chat = (() => {
         ? (data.text   || "No response received.")
         : (data.answer || "No response received.");
 
-      // Add empty slot then STREAM into it (actually wired up now)
+      // Add an empty slot, then render the completed response.
       Store.addMessage(chatId, "assistant", "");
-      await _streamText(chatId, responseText, mode);
+      _renderAssistantResponse(chatId, responseText, mode);
 
       // Save completed assistant message to DB (for cross-device persistence)
       _persistMessage(chatId, "assistant", responseText);
@@ -88,48 +87,55 @@ const Chat = (() => {
       if (mode === "career") {
         if (data.tracker && Array.isArray(data.tracker)) {
           App.handleTrackerUpdate(data.tracker);
+          try {
+            await App.syncEnrichedRoadmap(chatId, getCareerConfig(), data.tracker);
+          } catch (error) {
+            console.error("Could not load the enriched career roadmap:", error);
+            UI.showToast(error.message || "The roadmap was created, but its resources could not be loaded.", "error");
+          }
         }
         if (data.weekend) {
           App.handleWeekendInterview(data.weekend);
         }
       }
 
-      // Study concept navigator
-      if (mode === "study" && data.navigator) {
-        UI.showConceptProgress(data.concept_number, data.total_concepts);
+      // Study concept navigator & structured visual learning
+      if (mode === "study" && ["notes", "explainer", "research"].includes(task) && text && text !== "refresh_fetch") {
+        try {
+          const learnData = await Api.createLearningSession({
+            chatId,
+            topic: text,
+            subject: "Computer Science",
+            mode: markMode,
+            sourceText: null,
+            notesText: responseText,
+          });
+          if (learnData && learnData.concepts && learnData.concepts.length > 0) {
+            const wrap = document.getElementById("messages-wrap");
+            if (wrap) {
+              UI.renderConceptViewer(learnData.concepts, wrap);
+            }
+          }
+        } catch (learnErr) {
+          console.warn("[STUDY] Structured concept extraction notice:", learnErr);
+        }
       }
 
     } catch (err) {
       console.error("[CHAT] Error:", err);
       Store.removeLoadingMessage(chatId);
-      Store.addMessage(chatId, "assistant", `⚠️ ${err.message}`);
+      Store.addMessage(chatId, "assistant", `Error: ${err.message}`);
       UI.renderMessages(Store.getMessages(chatId), mode);
     } finally {
       isSending = false; sendBtnEl.disabled = false;
     }
   }
 
-  // ── Streaming — actually called now ───────────────────────
-  async function _streamText(chatId, text, mode) {
+  function _renderAssistantResponse(chatId, text, mode) {
     if (!text) return;
     const msgs = Store.getMessages(chatId);
-    const idx  = msgs.length - 1;
+    const idx = msgs.length - 1;
     if (idx < 0 || !msgs[idx]) return;
-
-    // Adaptive chunking for performance
-    const len       = text.length;
-    const chunkSize = len > 3000 ? 16 : len > 1000 ? 8 : 4;
-    const delay     = len > 3000 ? 6  : len > 1000 ? 12 : CONFIG.STREAM_DELAY_MS;
-
-    let current = "";
-    for (let i = 0; i < text.length; i += chunkSize) {
-      current += text.substring(i, Math.min(i + chunkSize, text.length));
-      msgs[idx].content = current;
-      UI.renderMessages(msgs, mode, true); // skipScroll during stream
-      await _delay(delay);
-    }
-
-    // Final render with full text + scroll to bottom
     msgs[idx].content = text;
     UI.renderMessages(Store.getMessages(chatId), mode, false);
   }
@@ -141,8 +147,6 @@ const Chat = (() => {
       // Silently ignore — message is already in localStorage via Store
     });
   }
-
-  function _delay(ms) { return new Promise(r => setTimeout(r, ms)); }
 
   function _autoResize(el) {
     el.style.height = "auto";

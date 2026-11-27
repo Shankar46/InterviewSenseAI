@@ -32,10 +32,29 @@ USER_SCOPED = {
     ("GET", "/api/usage"),
     ("POST", "/api/evaluate"),
     ("POST", "/api/ide/run"),
+    # Blueprint v1 routes
+    ("POST", "/api/v1/learning/sessions"),
+    ("GET", "/api/v1/learning/sessions/<session_id>"),
+    ("GET", "/api/v1/learning/sessions/<session_id>/concepts"),
+    ("GET", "/api/v1/learning/concepts/<concept_id>"),
+    ("PATCH", "/api/v1/learning/concepts/<concept_id>/progress"),
+    ("POST", "/api/v1/concepts/<concept_id>/visuals"),
+    ("GET", "/api/v1/visual-jobs/<job_id>"),
+    ("GET", "/api/v1/concepts/<concept_id>/visuals"),
+    ("GET", "/api/v1/visuals/<visual_id>"),
+    ("DELETE", "/api/v1/visuals/<visual_id>"),
+    ("POST", "/api/v1/interviews"),
+    ("POST", "/api/v1/roadmaps"),
+    ("GET", "/api/v1/roadmaps/by-chat/<chat_id>"),
+    ("GET", "/api/v1/roadmaps/<roadmap_id>"),
+    ("GET", "/api/v1/roadmaps/<roadmap_id>/days/<int:day>"),
+    ("POST", "/api/v1/resources/verify"),
+    ("POST", "/api/v1/roadmaps/<roadmap_id>/progress"),
 }
 
 # how the route receives the chat id: "form", "query", "path" or "json"
 CHAT_SCOPED = {
+    ("GET", "/api/v1/learning/sessions/by-chat/<chat_id>"): "learning_chat_path",
     ("POST", "/api/agent"): "json",
     ("POST", "/api/edtech/delete"): "form",
     ("POST", "/api/edtech/generate"): "form",
@@ -52,6 +71,12 @@ CHAT_SCOPED = {
     ("POST", "/api/sessions/<session_id>/messages"): "path",
     ("POST", "/api/workspace/generate"): "form",
     ("POST", "/generate"): "form",
+    # Blueprint v1 interview chat-scoped routes
+    ("GET", "/api/v1/interviews/<interview_id>"): "interview_path",
+    ("POST", "/api/v1/interviews/<interview_id>/reset"): "interview_path",
+    ("GET", "/api/v1/interviews/<interview_id>/competencies"): "interview_path",
+    ("POST", "/api/v1/interviews/<interview_id>/answers"): "interview_path",
+    ("GET", "/api/v1/interviews/<interview_id>/report"): "interview_path",
 }
 
 
@@ -63,16 +88,25 @@ def all_routes():
 
 def call(client, method, rule, chat, headers=None, kind=None):
     url = rule.replace("<session_id>", chat if kind == "path" else "abcdef0123456789")
+    url = url.replace("<interview_id>", chat if kind == "interview_path" else "abcdef0123456789")
+    url = url.replace("<concept_id>", "concept_12345678")
+    url = url.replace("<visual_id>", "visual_12345678")
+    url = url.replace("<job_id>", "job_12345678")
+    url = url.replace("<roadmap_id>", "roadmap_12345678")
+    url = url.replace("<chat_id>", chat if kind == "learning_chat_path" else "abcdef0123456789")
+    url = url.replace("<int:day>", "1")
     form = {"chat_id": chat, "role": "user", "content": "x", "answer": "a", "topic": "topic here",
             "assistant_type": "career", "domain": "it", "round_type": "tech", "company": "Acme"}
     kwargs = {"headers": headers or {}}
     if kind == "json":
         kwargs["json"] = {"chat_id": chat, "message": "hi"}
-    elif kind == "path":
-        kwargs["json"] = {"role": "user", "content": "x"}
+    elif kind == "learning_chat_path":
+        pass
+    elif kind in ("path", "interview_path"):
+        kwargs["json"] = {"role": "user", "content": "x", "question_id": "q1", "answer_text": "sample answer"}
     elif kind == "query":
         url += f"?chat_id={chat}"
-    elif method in ("POST", "DELETE"):
+    elif method in ("POST", "DELETE", "PATCH"):
         kwargs["data"] = form
     return client.open(url, method=method, **kwargs)
 

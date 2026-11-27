@@ -167,9 +167,9 @@ def generate_notes(
     user_input: str,
     mode: str,
     task: str = "notes",
-    chat_history: list = None,
+    chat_history: list | None = None,
     file_text: str = "",
-    api_key: str = None,
+    api_key: str | None = None,
 ) -> str:
     """
     Main entry point for the Study workspace.

@@ -8,6 +8,13 @@ const App = (() => {
   let _localNotifs = [];    // client-side notification queue
   let currentCareerDay = null;
   let _sharedQuota = null;
+  const studyTaskPlaceholders = {
+    notes: "Ask about a topic or attach your syllabus or notes…",
+    assignment: "Describe the assignment or paste its brief…",
+    research: "Describe your topic, sources, or draft…",
+    report: "Describe the report or share its brief…",
+    explainer: "What would you like explained?",
+  };
 
   // ── DOM elements ──────────────────────────────────────────
   const gateway          = document.getElementById("gateway");
@@ -19,9 +26,7 @@ const App = (() => {
   const studyToolbar     = document.getElementById("study-toolbar");
   const interviewConfigBar = document.getElementById("interview-config-bar");
   const userInput        = document.getElementById("user-input");
-  const modeSelect       = document.getElementById("mode-select");
   const fileInputEl      = document.getElementById("file-input");
-  const attachMenu       = document.getElementById("attach-menu");
 
   // ── Safe session storage helpers ──────────────────────────
   const safeGet = k => { try { return sessionStorage.getItem(k); } catch { return null; } };
@@ -39,8 +44,18 @@ const App = (() => {
     };
   }
 
+  function _setRoadmapButtonState(chatId) {
+    const button = document.getElementById("cc-generate-btn");
+    if (!button || currentMode !== "career") return;
+    const ready = Boolean(Store.getRoadmapId(chatId));
+    button.disabled = ready;
+    button.textContent = ready ? "Roadmap ready" : "Generate roadmap";
+  }
+
   // ── Workspace activation ───────────────────────────────────
   function activateWorkspace(mode, pushState = true) {
+    const previousMode = currentMode;
+    if (previousMode === "interview" && mode !== "interview") Interview.stopVoice();
     currentMode = mode;
     safeSet(CONFIG.STORAGE_KEY, mode);
 
@@ -58,6 +73,11 @@ const App = (() => {
     UI.setEnvBadge(mode);
 
     careerConfigBar.classList.toggle("visible", isCareer);
+    const generateRoadmapBtn = document.getElementById("cc-generate-btn");
+    if (generateRoadmapBtn && isCareer) {
+      generateRoadmapBtn.disabled = false;
+      generateRoadmapBtn.textContent = "Generate roadmap";
+    }
     studyToolbar.classList.toggle("visible", isStudy);
     trackerPanel.classList.toggle("visible", isCareer);
 
@@ -76,7 +96,7 @@ const App = (() => {
     userInput.placeholder = isStudy
       ? "Ask anything academic, upload a PDF, or request notes…"
       : isCareer
-        ? "Type 'yes' to start your roadmap, 'done' after studying or 'status' for progress…"
+        ? "Ask about a roadmap skill, day, or resource…"
         : "Type your interview answer here and press Enter to submit…";
 
     // ── Restore or create a mode-specific chat ────────────────
@@ -86,6 +106,8 @@ const App = (() => {
     } else {
       Store.createChat(mode);
     }
+    _setRoadmapButtonState(Store.currentId);
+    setTask(currentTask);
 
     _renderSidebar();
 
@@ -99,6 +121,7 @@ const App = (() => {
       Interview.renderMessages(Store.getMessages(Store.currentId));
     } else {
       UI.renderMessages(Store.getMessages(Store.currentId), mode);
+      if (mode === "study") _restoreLearningViewer(Store.currentId);
     }
 
     if (!isStudy && !isInterview) {
@@ -115,7 +138,6 @@ const App = (() => {
     appEl.classList.remove("active");
     gateway.classList.remove("gw-hidden");
     currentMode = null;
-    if (Store.currentId) Api.resetSession(Store.currentId).catch(() => {});
     UI.clearFile();
     userInput.value = "";
 
@@ -138,7 +160,7 @@ const App = (() => {
     if (voiceBtn) voiceBtn.style.display = "none";
 
     // Replace history entry so another Back press leaves the site (expected behaviour)
-    history.replaceState({ isai: false }, "", location.pathname);
+    history.replaceState({ isai: false }, "", location.pathname + location.search);
   }
 
   // ── History (Back button) handler ─────────────────────────
@@ -147,13 +169,14 @@ const App = (() => {
       // We were in a workspace — go back to gateway
       deactivateToHub();
       // Push a clean state so subsequent Back works normally
-      history.pushState({ isai: false }, "", location.pathname);
+      history.pushState({ isai: false }, "", location.pathname + location.search);
     }
   });
 
   // ── Chat management ────────────────────────────────────────
   function _newChat() {
     Store.createChat(currentMode);
+    _setRoadmapButtonState(Store.currentId);
     UI.clearFile();
     if (currentMode === "interview") {
       Interview.resetAndRestart();
@@ -162,10 +185,18 @@ const App = (() => {
     }
     _renderSidebar();
     if (currentMode === "career") _silentProgressFetch();
+    _closeSidebarOnMobile();
+  }
+
+  function _closeSidebarOnMobile() {
+    if (window.matchMedia("(max-width: 900px)").matches) {
+      sidebar.classList.add("collapsed");
+    }
   }
 
   function _selectChat(id) {
     Store.selectChat(id);
+    _setRoadmapButtonState(id);
     const attName = Store.getAttachmentName(id);
     if (attName) UI.showFile(attName + " (re-upload to use)");
     else UI.clearFile();
@@ -173,9 +204,22 @@ const App = (() => {
       Interview.renderMessages(Store.getMessages(id));
     } else {
       UI.renderMessages(Store.getMessages(id), currentMode);
+      if (currentMode === "study") _restoreLearningViewer(id);
     }
     _renderSidebar();
     if (currentMode === "career") _silentProgressFetch();
+    _closeSidebarOnMobile();
+  }
+
+  async function _restoreLearningViewer(chatId) {
+    try {
+      const session = await Api.getLearningSessionForChat(chatId);
+      if (!session || Store.currentId !== chatId || currentMode !== "study") return;
+      const wrap = document.getElementById("messages-wrap");
+      if (wrap && session.concepts?.length) UI.renderConceptViewer(session.concepts, wrap);
+    } catch (error) {
+      console.warn("Could not restore saved concepts:", error);
+    }
   }
 
   function _deleteChat(id) {
@@ -208,21 +252,32 @@ const App = (() => {
 
       if (data.text === "") {
         UI.renderTracker([], null, _onDayBoxClick);
-        return;
-      }
-      if (data.tracker) handleTrackerUpdate(data.tracker);
-      if (data.weekend) handleWeekendInterview(data.weekend);
+      } else {
+        if (data.tracker) handleTrackerUpdate(data.tracker);
+        if (data.weekend) handleWeekendInterview(data.weekend);
 
-      const introText = data.text || data.answer || "";
-      if (introText && !Store.hasLoadingMessage(chatId) && !Store.hasRoadmap(chatId)) {
-        Store.addMessage(chatId, "assistant", introText);
-        UI.renderMessages(Store.getMessages(chatId), currentMode);
+        const introText = data.text || data.answer || "";
+        if (introText && !Store.hasLoadingMessage(chatId) && !Store.hasRoadmap(chatId)) {
+          Store.addMessage(chatId, "assistant", introText);
+          UI.renderMessages(Store.getMessages(chatId), currentMode);
+        }
       }
-    } catch { /* silently ignore */ }
+      await _restoreEnrichedRoadmap(chatId, data.tracker || []);
+    } catch (error) {
+      if (Store.currentId === chatId && currentMode === "career") {
+        UI.showToast(error.message || "Could not load career progress.", "error");
+      }
+    } finally {
+      if (Store.currentId === chatId && currentMode === "career") {
+        _setRoadmapButtonState(chatId);
+      }
+    }
   }
 
   function handleTrackerUpdate(tracker) {
-    currentCareerDay = tracker.find(d => d.status === "pending")?.day || null;
+    currentCareerDay = tracker.find(d => d.status === "in_progress")?.day
+      || tracker.find(d => d.status === "pending")?.day
+      || null;
     UI.renderTracker(tracker, currentCareerDay, _onDayBoxClick);
 
     // Toggle weekly interview button
@@ -236,11 +291,111 @@ const App = (() => {
     }
   }
 
-  function _onDayBoxClick(dayObj) {
+  function _roadmapTracker(roadmap, legacyTracker = []) {
+    const legacyByDay = new Map((legacyTracker || []).map(day => [day.day, day.status]));
+    return (roadmap.days || []).map(day => {
+      const legacyStatus = legacyByDay.get(day.day_number);
+      if (legacyStatus === "completed" || legacyStatus === "failed") {
+        return { day: day.day_number, status: legacyStatus };
+      }
+      const resources = day.resources || [];
+      const hasProgress = resources.some(resource =>
+        ["completed", "in_progress"].includes(resource.progress?.status)
+      );
+      return { day: day.day_number, status: hasProgress ? "in_progress" : "pending" };
+    });
+  }
+
+  function _applyEnrichedRoadmap(roadmap, legacyTracker = []) {
+    const roadmapId = roadmap.id || roadmap.roadmap_id;
+    if (!roadmapId || !Store.currentId) return;
+    Store.setRoadmapId(Store.currentId, roadmapId);
+    const tracker = _roadmapTracker(roadmap, legacyTracker);
+    handleTrackerUpdate(tracker);
+    UI.renderRoadmapDays(roadmap, tracker, _onDayBoxClick);
+    const generateButton = document.getElementById("cc-generate-btn");
+    if (generateButton) {
+      generateButton.disabled = true;
+      generateButton.textContent = "Roadmap ready";
+    }
+  }
+
+  async function _restoreEnrichedRoadmap(chatId, legacyTracker = []) {
+    let roadmap = null;
+    const savedRoadmapId = Store.getRoadmapId(chatId);
+    if (savedRoadmapId) {
+      try {
+        roadmap = await Api.getRoadmap(savedRoadmapId);
+      } catch {
+        Store.setRoadmapId(chatId, null);
+      }
+      if (!roadmap) Store.setRoadmapId(chatId, null);
+    }
+    if (!roadmap) roadmap = await Api.getRoadmapForChat(chatId);
+    if (roadmap) {
+      Store.setRoadmapId(chatId, roadmap.id || roadmap.roadmap_id);
+      if (Store.currentId === chatId && currentMode === "career") {
+        _applyEnrichedRoadmap(roadmap, legacyTracker);
+      }
+    }
+    return roadmap;
+  }
+
+  async function syncEnrichedRoadmap(chatId, careerConfig, legacyTracker = []) {
+    let roadmap = await _restoreEnrichedRoadmap(chatId, legacyTracker);
+    if (!roadmap) {
+      const duration = Number.parseInt(careerConfig.duration, 10) || 30;
+      roadmap = await Api.createEnrichedRoadmap({
+        role: careerConfig.role,
+        level: careerConfig.level,
+        durationDays: duration,
+        hoursPerDay: careerConfig.hours_per_day,
+        dsaTrack: careerConfig.dsa_track === "yes",
+        chatId,
+      });
+    }
+    if (Store.currentId === chatId && currentMode === "career") {
+      _applyEnrichedRoadmap(roadmap, legacyTracker);
+    } else if (Store.getChat(chatId)) {
+      Store.setRoadmapId(chatId, roadmap.id || roadmap.roadmap_id);
+    }
+    return roadmap;
+  }
+
+  async function _onDayBoxClick(dayObj) {
+    try {
+      const activeChatId = Store.currentId;
+      const activeRoadmapId = Store.getRoadmapId(activeChatId);
+      if (!activeRoadmapId) {
+        UI.showToast("Generate a roadmap before opening day resources.", "info");
+        return;
+      }
+      const dayData = await Api.getRoadmapDay(activeRoadmapId, dayObj.day);
+      if (dayData) {
+        UI.openRoadmapDayModal(dayData, async (resId, status) => {
+          await Api.updateRoadmapProgress(activeRoadmapId, {
+            resourceId: resId,
+            roadmapDayId: dayData.id,
+            status,
+          });
+          const roadmap = await Api.getRoadmap(activeRoadmapId);
+          if (!roadmap) throw new Error("Roadmap could not be refreshed after saving progress.");
+          if (Store.currentId === activeChatId && currentMode === "career") {
+            _applyEnrichedRoadmap(roadmap);
+          }
+          return roadmap.days.find(day => day.day_number === dayObj.day) || null;
+        });
+        return;
+      }
+    } catch (e) {
+      UI.showToast(e.message || "Could not load this roadmap day.", "error");
+      return;
+    }
+
     const msgs = {
-      completed: `✅ Day ${dayObj.day} — completed!`,
-      failed:    `❌ Day ${dayObj.day} — failed. Review and try again.`,
-      pending:   `⏳ Day ${dayObj.day} — not yet started.`,
+      completed: `Day ${dayObj.day} completed.`,
+      failed:    `Day ${dayObj.day} not completed. Review and try again.`,
+      pending:   `Day ${dayObj.day} not started yet.`,
     };
     _addLocalNotif("info", `Day ${dayObj.day}`, msgs[dayObj.status] || "");
   }
@@ -285,30 +440,26 @@ const App = (() => {
 
   // ── Task pills ─────────────────────────────────────────────
   function setTask(task) {
-    currentTask = task;
+    currentTask = studyTaskPlaceholders[task] ? task : "notes";
     document.querySelectorAll(".task-pill").forEach(p => {
-      p.classList.toggle("active", p.dataset.task === task);
+      const active = p.dataset.task === currentTask;
+      p.classList.toggle("active", active);
+      p.setAttribute("aria-pressed", String(active));
     });
-    if (modeSelect) modeSelect.style.display = (task === "notes") ? "inline-block" : "none";
+    const modeWrap = document.getElementById("mode-select-wrap");
+
+    if (modeWrap) modeWrap.hidden = currentTask !== "notes";
+    if (currentMode === "study" && userInput) {
+      userInput.placeholder = studyTaskPlaceholders[currentTask];
+    }
+    if (currentMode === "study" && Store.currentId && Store.getMessages(Store.currentId).length === 0) {
+      UI.renderMessages([], currentMode);
+    }
   }
 
-  // ── Attach menu ────────────────────────────────────────────
-  function _bindAttachMenu() {
-    document.getElementById("attach-btn").onclick = e => {
-      e.stopPropagation();
-      attachMenu.classList.toggle("open");
-    };
-    document.addEventListener("click", () => attachMenu.classList.remove("open"));
-
-    document.querySelectorAll(".am-item").forEach(item => {
-      item.onclick = () => {
-        const action = item.dataset.action;
-        const task   = item.dataset.task;
-        if (action === "upload") fileInputEl.click();
-        if (task) setTask(task);
-        attachMenu.classList.remove("open");
-      };
-    });
+  // ── Document attachment ────────────────────────────────────
+  function _bindAttachButton() {
+    document.getElementById("attach-btn").onclick = () => fileInputEl.click();
   }
 
   // ── File input ─────────────────────────────────────────────
@@ -333,10 +484,20 @@ const App = (() => {
     const modalKeyInput = document.getElementById("modal-groq-key");
     const quotaStatus = document.getElementById("shared-key-quota-status");
 
+    if (CONFIG.MOCK_MODE) {
+      if (gwStatus) {
+        gwStatus.className = "key-status-badge active";
+        gwStatus.textContent = "Local demo mode";
+      }
+      if (modalKeyInput) modalKeyInput.value = "";
+      if (quotaStatus) quotaStatus.textContent = "Responses use local sample data. No backend requests are made.";
+      return;
+    }
+
     if (key) {
       if (gwStatus) {
         gwStatus.className = "key-status-badge active";
-        gwStatus.textContent = "🟢 Using Your Groq Key";
+        gwStatus.textContent = "Using your API key";
       }
       if (modalKeyInput) {
         modalKeyInput.value = key;
@@ -356,7 +517,7 @@ const App = (() => {
           ? `Shared key: ${remaining}/${limit} left today`
           : serverKeyAvailable === false
             ? "Shared key unavailable"
-            : "Shared Groq Key";
+            : "Shared AI access";
       }
       if (modalKeyInput) {
         modalKeyInput.value = "";
@@ -459,13 +620,25 @@ const App = (() => {
       toggleVisBtn.onclick = () => {
         const isPass = keyInput.type === "password";
         keyInput.type = isPass ? "text" : "password";
-        toggleVisBtn.textContent = isPass ? "🙈" : "👁️";
+        toggleVisBtn.textContent = isPass ? "Hide" : "Show";
       };
     }
   }
 
   // ── Bootstrap ──────────────────────────────────────────────
   async function init() {
+    const mobileSidebarQuery = window.matchMedia("(max-width: 900px)");
+    if (mobileSidebarQuery.matches) {
+      sidebar.classList.add("collapsed");
+    }
+    const closeSidebarOnMobile = event => {
+      sidebar.classList.toggle("collapsed", event.matches);
+    };
+    if (mobileSidebarQuery.addEventListener) {
+      mobileSidebarQuery.addEventListener("change", closeSidebarOnMobile);
+    } else {
+      mobileSidebarQuery.addListener(closeSidebarOnMobile);
+    }
     // Initialize authentication and verify credentials
     Auth.init();
     const isAuthed = await Auth.checkAuth();
@@ -475,7 +648,7 @@ const App = (() => {
     if (isAuthed) _refreshSharedQuota();
     // Ensure a clean history baseline (no #hash from old visits)
     if (location.hash === "") {
-      history.replaceState({ isai: false }, "", location.pathname);
+      history.replaceState({ isai: false }, "", location.pathname + location.search);
     }
 
     // Gateway buttons
@@ -523,11 +696,40 @@ const App = (() => {
 
     // Sidebar
     document.getElementById("new-chat-btn").onclick = _newChat;
+    const generateRoadmapBtn = document.getElementById("cc-generate-btn");
+    if (generateRoadmapBtn) {
+      generateRoadmapBtn.onclick = async () => {
+        if (currentMode !== "career") return;
+        const chatId = Store.currentId;
+        const careerConfig = _getCareerConfig();
+        generateRoadmapBtn.disabled = true;
+        const originalLabel = generateRoadmapBtn.textContent;
+        generateRoadmapBtn.textContent = "Generating...";
+        try {
+          if (Store.getRoadmapId(chatId)) {
+            UI.showToast("This session already has a roadmap. Start a new session to choose different settings.", "info");
+          } else {
+            await syncEnrichedRoadmap(chatId, careerConfig);
+          }
+        } catch (error) {
+          UI.showToast(error.message || "Could not generate the roadmap.", "error");
+        } finally {
+          if (Store.getRoadmapId(chatId)) {
+            generateRoadmapBtn.disabled = true;
+            generateRoadmapBtn.textContent = "Roadmap ready";
+          } else {
+            generateRoadmapBtn.disabled = false;
+            generateRoadmapBtn.textContent = originalLabel;
+          }
+        }
+      };
+    }
 
     // Task pills
     document.querySelectorAll(".task-pill").forEach(p => {
       p.onclick = () => setTask(p.dataset.task);
     });
+    setTask(currentTask);
 
     // Send button — route to interview handler when in interview mode
     document.getElementById("send-btn").onclick = () => {
@@ -545,16 +747,10 @@ const App = (() => {
           Interview.send();
         }
       });
-      userInputEl.addEventListener("paste", e => {
-        if (currentMode === "career") {
-          e.preventDefault();
-          UI.showToast("Paste is disabled in Career Accelerator to ensure genuine learning.", "warning");
-        }
-      });
     }
 
     // Attach + file
-    _bindAttachMenu();
+    _bindAttachButton();
     _bindFileInput();
 
     // Interview buttons
@@ -596,6 +792,7 @@ const App = (() => {
     Interview.initIDE();
     Interview.initVoiceToggle();
     Interview.initMicButton();
+    Interview.initCameraButton();
 
     // Restore workspace from session storage (page refresh)
     if (isAuthed) {
@@ -619,7 +816,7 @@ const App = (() => {
     );
   }
 
-    return { init, handleTrackerUpdate, handleWeekendInterview, addNotif: _addLocalNotif };
+    return { init, handleTrackerUpdate, handleWeekendInterview, syncEnrichedRoadmap, addNotif: _addLocalNotif };
 })();
 
 // Kick off once DOM is ready

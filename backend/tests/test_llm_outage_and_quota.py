@@ -157,6 +157,10 @@ def test_a_real_low_score_is_still_a_real_fail(client, make_user, provider, chat
     provider.push(verdict(3, "Missing the key idea."))
     r = career(client, quiz_ready, chat_id, "I do not know")
     assert r.status_code == 200 and "FAILED" in r.get_json()["text"] and day1_status(r) == "failed"
+    assert load_session_state(chat_id)["day_plan"][0]["review_focus"] == "Missing the key idea."
+    retry = career(client, quiz_ready, chat_id, "yes")
+    assert "Targeted review from your last assessment" in retry.get_json()["text"]
+    assert "Missing the key idea." in retry.get_json()["text"]
 
 
 def test_unusable_model_output_twice_is_an_error_not_a_failed_day(client, make_user, provider, chat_id, quiz_ready):

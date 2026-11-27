@@ -71,7 +71,7 @@ class _PostgresConnection:
             flags=re.IGNORECASE,
         )
         query = re.sub(
-            r"\b(created_at|updated_at|expires_at|asked_at)\s+TEXT\b",
+            r"\b(created_at|updated_at|expires_at|asked_at|access_verified_at|completed_at)\s+TEXT\b",
             r"\1 TIMESTAMPTZ",
             query,
             flags=re.IGNORECASE,
@@ -179,6 +179,10 @@ def init_db():
                 user_id         INTEGER PRIMARY KEY AUTOINCREMENT,
                 username        TEXT UNIQUE NOT NULL,
                 username_lower  TEXT,
+                email           TEXT,
+                email_lower     TEXT,
+                full_name       TEXT,
+                phone           TEXT,
                 password_hash   TEXT NOT NULL,
                 created_at      TEXT NOT NULL DEFAULT (datetime('now'))
             );
@@ -280,6 +284,7 @@ def init_db():
         # Safely add any missing columns for older databases
         _migrate(conn)
         _migrate_auth(conn)
+        _migrate_blueprint(conn)
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS shared_key_usage (
@@ -317,11 +322,18 @@ def _migrate_auth(conn):
     Runs on SQLite and Postgres (the older _migrate only handles SQLite)."""
     if USE_POSTGRES:
         conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS username_lower TEXT")
+        conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT")
+        conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_lower TEXT")
+        conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT")
+        conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT")
         conn.execute("ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS user_agent TEXT NOT NULL DEFAULT ''")
     else:
         user_cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "username_lower" not in user_cols:
             conn.execute("ALTER TABLE users ADD COLUMN username_lower TEXT")
+        for column in ("email", "email_lower", "full_name", "phone"):
+            if column not in user_cols:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT")
         sess_cols = {row[1] for row in conn.execute("PRAGMA table_info(user_sessions)").fetchall()}
         if "user_agent" not in sess_cols:
             conn.execute("ALTER TABLE user_sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT ''")
@@ -339,6 +351,10 @@ def _migrate_auth(conn):
                        "case-insensitive unique index NOT created. Merge or rename them.", len(clash))
     else:
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(username_lower)")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower "
+        "ON users(email_lower) WHERE email_lower IS NOT NULL"
+    )
 
 
 def _migrate(conn):
@@ -434,6 +450,199 @@ def _migrate(conn):
                 logger.warning("Migration skipped for '%s': %s", col, e)
 
 
+def _migrate_blueprint(conn):
+    """Additive migrations for the production EdTech blueprint:
+    learning sessions & concepts, visual assets & async jobs,
+    adaptive interview competencies & events, and roadmaps with verified free resources.
+    """
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS learning_sessions (
+            id              TEXT PRIMARY KEY,
+            chat_id         TEXT NOT NULL,
+            user_id         INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            topic           TEXT NOT NULL,
+            subject         TEXT NOT NULL DEFAULT '',
+            mode            TEXT NOT NULL DEFAULT '10 Marks',
+            notes           TEXT NOT NULL DEFAULT '',
+            status          TEXT NOT NULL DEFAULT 'completed',
+            created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS learning_concepts (
+            id              TEXT PRIMARY KEY,
+            session_id      TEXT NOT NULL REFERENCES learning_sessions(id) ON DELETE CASCADE,
+            concept_key     TEXT NOT NULL,
+            title           TEXT NOT NULL,
+            sort_order      INTEGER NOT NULL DEFAULT 1,
+            content_json    TEXT NOT NULL DEFAULT '{}',
+            created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS concept_progress (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id         INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            concept_id      TEXT NOT NULL REFERENCES learning_concepts(id) ON DELETE CASCADE,
+            status          TEXT NOT NULL DEFAULT 'not_started',
+            mastery_score   REAL DEFAULT 0.0,
+            updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (user_id, concept_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS visual_assets (
+            id              TEXT PRIMARY KEY,
+            concept_id      TEXT NOT NULL REFERENCES learning_concepts(id) ON DELETE CASCADE,
+            format          TEXT NOT NULL,
+            asset_url       TEXT NOT NULL DEFAULT '',
+            metadata_json   TEXT NOT NULL DEFAULT '{}',
+            status          TEXT NOT NULL DEFAULT 'ready',
+            created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS visual_jobs (
+            id              TEXT PRIMARY KEY,
+            user_id         INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            concept_id      TEXT NOT NULL REFERENCES learning_concepts(id) ON DELETE CASCADE,
+            format          TEXT NOT NULL,
+            provider        TEXT NOT NULL DEFAULT 'internal',
+            provider_job_id TEXT NOT NULL DEFAULT '',
+            status          TEXT NOT NULL DEFAULT 'queued',
+            progress        INTEGER NOT NULL DEFAULT 0,
+            stage           TEXT NOT NULL DEFAULT 'queued',
+            error_code      TEXT,
+            result_visual_id TEXT,
+            options_json    TEXT NOT NULL DEFAULT '{}',
+            created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS interview_competencies (
+            id              TEXT PRIMARY KEY,
+            interview_id    TEXT NOT NULL,
+            skill           TEXT NOT NULL,
+            importance      REAL NOT NULL DEFAULT 1.0,
+            source_json     TEXT NOT NULL DEFAULT '[]',
+            target_depth    TEXT NOT NULL DEFAULT 'intermediate',
+            mastery_score   REAL DEFAULT NULL,
+            created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS interview_question_events (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            interview_id        TEXT NOT NULL,
+            question_id         TEXT NOT NULL,
+            skill               TEXT NOT NULL,
+            question_type       TEXT NOT NULL DEFAULT 'fundamental',
+            parent_question_id  TEXT,
+            question_text       TEXT NOT NULL,
+            answer_text         TEXT,
+            evaluation_json     TEXT NOT NULL DEFAULT '{}',
+            created_at          TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS interview_skill_scores (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            interview_id    TEXT NOT NULL,
+            skill           TEXT NOT NULL,
+            correctness     REAL NOT NULL DEFAULT 0.0,
+            depth           REAL NOT NULL DEFAULT 0.0,
+            reasoning       REAL NOT NULL DEFAULT 0.0,
+            clarity         REAL NOT NULL DEFAULT 0.0,
+            communication   REAL NOT NULL DEFAULT 0.0,
+            updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (interview_id, skill)
+        );
+
+        CREATE TABLE IF NOT EXISTS interview_profiles (
+            interview_id    TEXT PRIMARY KEY,
+            role            TEXT NOT NULL,
+            company         TEXT NOT NULL DEFAULT '',
+            job_description TEXT NOT NULL DEFAULT '',
+            domain          TEXT NOT NULL DEFAULT 'it',
+            round_type      TEXT NOT NULL DEFAULT 'tech',
+            difficulty      TEXT NOT NULL DEFAULT 'challenging',
+            updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS roadmaps (
+            id              TEXT PRIMARY KEY,
+            user_id         INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            chat_id         TEXT,
+            role            TEXT NOT NULL,
+            level           TEXT NOT NULL DEFAULT 'beginner',
+            duration_days   INTEGER NOT NULL DEFAULT 30,
+            hours_per_day   TEXT NOT NULL DEFAULT '2',
+            dsa_track       TEXT NOT NULL DEFAULT 'yes',
+            config_json     TEXT NOT NULL DEFAULT '{}',
+            status          TEXT NOT NULL DEFAULT 'completed',
+            created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS roadmap_days (
+            id                  TEXT PRIMARY KEY,
+            roadmap_id          TEXT NOT NULL REFERENCES roadmaps(id) ON DELETE CASCADE,
+            day_number          INTEGER NOT NULL,
+            topic               TEXT NOT NULL,
+            objective           TEXT NOT NULL DEFAULT '',
+            estimated_minutes   INTEGER NOT NULL DEFAULT 90,
+            practice_task       TEXT NOT NULL DEFAULT '',
+            assessment_json     TEXT NOT NULL DEFAULT '{}',
+            content_json        TEXT NOT NULL DEFAULT '{}',
+            UNIQUE (roadmap_id, day_number)
+        );
+
+        CREATE TABLE IF NOT EXISTS learning_resources (
+            id                  TEXT PRIMARY KEY,
+            canonical_url       TEXT UNIQUE NOT NULL,
+            title               TEXT NOT NULL,
+            provider            TEXT NOT NULL,
+            resource_type       TEXT NOT NULL DEFAULT 'documentation',
+            cost_type           TEXT NOT NULL DEFAULT 'free',
+            availability_status TEXT NOT NULL DEFAULT 'available',
+            level               TEXT NOT NULL DEFAULT 'beginner',
+            duration_minutes    INTEGER NOT NULL DEFAULT 30,
+            quality_score       REAL NOT NULL DEFAULT 0.8,
+            topic_tags          TEXT NOT NULL DEFAULT '[]',
+            metadata_json       TEXT NOT NULL DEFAULT '{}',
+            access_verified_at  TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS roadmap_day_resources (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            roadmap_day_id  TEXT NOT NULL REFERENCES roadmap_days(id) ON DELETE CASCADE,
+            resource_id     TEXT NOT NULL REFERENCES learning_resources(id) ON DELETE CASCADE,
+            rank            INTEGER NOT NULL DEFAULT 1,
+            is_primary      INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (roadmap_day_id, resource_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS resource_progress (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id         INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            resource_id     TEXT NOT NULL REFERENCES learning_resources(id) ON DELETE CASCADE,
+            roadmap_day_id  TEXT,
+            status          TEXT NOT NULL DEFAULT 'pending',
+            completed_at    TEXT,
+            UNIQUE (user_id, resource_id, roadmap_day_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_learning_sessions_user     ON learning_sessions(user_id);
+        CREATE INDEX IF NOT EXISTS idx_learning_sessions_chat     ON learning_sessions(chat_id);
+        CREATE INDEX IF NOT EXISTS idx_learning_concepts_session  ON learning_concepts(session_id);
+        CREATE INDEX IF NOT EXISTS idx_concept_progress_user      ON concept_progress(user_id, concept_id);
+        CREATE INDEX IF NOT EXISTS idx_visual_assets_concept      ON visual_assets(concept_id);
+        CREATE INDEX IF NOT EXISTS idx_visual_jobs_user           ON visual_jobs(user_id);
+        CREATE INDEX IF NOT EXISTS idx_visual_jobs_status         ON visual_jobs(status);
+        CREATE INDEX IF NOT EXISTS idx_interview_comp_session     ON interview_competencies(interview_id);
+        CREATE INDEX IF NOT EXISTS idx_interview_events_session   ON interview_question_events(interview_id);
+        CREATE INDEX IF NOT EXISTS idx_interview_profiles_session ON interview_profiles(interview_id);
+        CREATE INDEX IF NOT EXISTS idx_roadmaps_user              ON roadmaps(user_id);
+        CREATE INDEX IF NOT EXISTS idx_roadmap_days_roadmap       ON roadmap_days(roadmap_id);
+        CREATE INDEX IF NOT EXISTS idx_resources_url              ON learning_resources(canonical_url);
+        CREATE INDEX IF NOT EXISTS idx_resource_progress_user     ON resource_progress(user_id);
+    """)
+
+
+
 
 # ── Session state ────────────────────────────────────────────
 
@@ -499,6 +708,21 @@ def load_session_state(chat_id: str) -> dict | None:
 def _delete_chat_rows(conn, chat_id: str) -> None:
     # Every table keyed by chat_id. (The interview tables used to be missed here, so
     # deleting a chat left its mock-interview answers behind.)
+    conn.execute(
+        """
+        DELETE FROM resource_progress
+        WHERE roadmap_day_id IN (
+            SELECT d.id FROM roadmap_days d
+            JOIN roadmaps r ON r.id = d.roadmap_id
+            WHERE r.chat_id = ?
+        )
+        """,
+        (chat_id,),
+    )
+    conn.execute("DELETE FROM roadmaps WHERE chat_id = ?", (chat_id,))
+    for table in ("interview_question_events", "interview_skill_scores",
+                  "interview_competencies", "interview_profiles"):
+        conn.execute(f"DELETE FROM {table} WHERE interview_id = ?", (chat_id,))
     for table in ("course_sessions", "progress", "notifications", "messages",
                   "interview_qa", "interview_sessions", "user_chats"):
         conn.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))
@@ -658,15 +882,41 @@ def register_user(username: str, password_raw: str) -> int | None:
         return None          # lost a race with a parallel sign-up of the same name
 
 
+def register_account(full_name: str, email: str, phone: str, password_raw: str) -> dict | None:
+    """Create a profile-based account; returns its stable internal username and id."""
+    email = email.strip()
+    email_lower = email.lower()
+    username = f"member_{secrets.token_hex(8)}"
+    hashed = passwords.hash_password(password_raw)
+    try:
+        with get_connection() as conn:
+            row = conn.execute(
+                """
+                INSERT INTO users
+                    (username, username_lower, email, email_lower, full_name, phone, password_hash)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                RETURNING user_id
+                """,
+                (username, username.lower(), email, email_lower, full_name, phone, hashed),
+            ).fetchone()
+            return {"user_id": row["user_id"], "username": username}
+    except _IntegrityError:
+        return None
+
+
 def verify_user(username: str, password_raw: str) -> dict | None:
     """Check credentials. Unknown user and wrong password take the same time and
     return the same result, so the response never reveals which usernames exist.
     A successful login silently upgrades an old PBKDF2 hash to scrypt."""
+    identifier = username.strip()
+    if "@" in identifier:
+        query = "SELECT user_id, username, email, full_name, password_hash FROM users WHERE email_lower = ?"
+        value = identifier.lower()
+    else:
+        query = "SELECT user_id, username, email, full_name, password_hash FROM users WHERE username_lower = ?"
+        value = identifier.lower()
     with get_connection() as conn:
-        row = conn.execute(
-            "SELECT user_id, username, password_hash FROM users WHERE username_lower = ?",
-            (username.strip().lower(),)
-        ).fetchone()
+        row = conn.execute(query, (value,)).fetchone()
     if not row:
         passwords.burn_time_like_a_real_check(password_raw)
         return None
@@ -682,7 +932,12 @@ def verify_user(username: str, password_raw: str) -> dict | None:
                 with get_connection() as conn:
                     conn.execute("UPDATE users SET password_hash = ? WHERE user_id = ?",
                                  (passwords.hash_password(candidate), row["user_id"]))
-            return {"user_id": row["user_id"], "username": row["username"]}
+            return {
+                "user_id": row["user_id"],
+                "username": row["username"],
+                "email": row["email"],
+                "full_name": row["full_name"],
+            }
     return None
 
 
@@ -824,12 +1079,17 @@ def get_user_by_token(token: str) -> dict | None:
         return None
     with get_connection() as conn:
         row = conn.execute(
-            """SELECT u.user_id, u.username FROM user_sessions s
+            """SELECT u.user_id, u.username, u.email, u.full_name FROM user_sessions s
                JOIN users u ON s.user_id = u.user_id
                WHERE s.session_token = ? AND datetime('now') < s.expires_at""",
             (_hash_token(token),),
         ).fetchone()
-    return {"user_id": row["user_id"], "username": row["username"]} if row else None
+    return {
+        "user_id": row["user_id"],
+        "username": row["username"],
+        "email": row["email"],
+        "full_name": row["full_name"],
+    } if row else None
 
 
 def invalidate_user_session(token: str):

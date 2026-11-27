@@ -10,6 +10,7 @@ const Store = (() => {
   let currentChatId = null;
 
   function _getStoreKey() {
+    if (CONFIG.MOCK_MODE) return `${LS_KEY}:demo`;
     const user = localStorage.getItem("isai_auth_username");
     return user ? `${LS_KEY}:${user}` : `${LS_KEY}:guest`;
   }
@@ -27,6 +28,7 @@ const Store = (() => {
           mode:           c.mode,
           messages:       c.messages.filter(m => m.content !== "__loading__"),
           attachmentName: c.attachment ? c.attachment.name : (c.attachmentName || null),
+          roadmapId:      c._roadmapId || null,
         };
       });
       localStorage.setItem(key, JSON.stringify({ chats: serialisable, currentChatId }));
@@ -51,6 +53,7 @@ const Store = (() => {
             messages:       Array.isArray(c.messages) ? c.messages : [],
             attachment:     null,          // File object lost on refresh
             attachmentName: c.attachmentName || null,
+            _roadmapId:     c.roadmapId || null,
           };
         });
         currentChatId = data.currentChatId || null;
@@ -87,7 +90,7 @@ const Store = (() => {
         return currentChatId;
       }
       const id = _id();
-      chats[id] = { title: "New Chat", mode: mode || "study", messages: [], attachment: null, attachmentName: null };
+      chats[id] = { title: "New Chat", mode: mode || "study", messages: [], attachment: null, attachmentName: null, _roadmapId: null };
       currentChatId = id;
       _save();
       return id;
@@ -176,6 +179,27 @@ const Store = (() => {
 
     hasRoadmap(chatId) {
       return (chats[chatId]?.messages || []).some(m => m.content && m.content.includes("Roadmap"));
+    },
+
+    // ── Roadmap ID (enriched Blueprint v1 roadmap) ───────────
+    setRoadmapId(chatId, roadmapId) {
+      if (chats[chatId]) {
+        chats[chatId]._roadmapId = roadmapId || null;
+        _save();
+      }
+    },
+
+    getRoadmapId(chatId) {
+      return chats[chatId]?._roadmapId || null;
+    },
+
+    // ── Adaptive Interview state ──────────────────────────────
+    setAdaptiveInterviewId(chatId, interviewId) {
+      if (chats[chatId]) chats[chatId]._adaptiveInterviewId = interviewId;
+    },
+
+    getAdaptiveInterviewId(chatId) {
+      return chats[chatId]?._adaptiveInterviewId || null;
     },
 
     // ── Attachments ─────────────────────────────────────────

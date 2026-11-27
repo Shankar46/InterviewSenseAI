@@ -196,9 +196,13 @@ def _fmt_day_start(state: dict) -> str:
     entry = plan[idx]
     streak = get_streak(state.get("_chat_id", ""))
     streak_line = f"\n\n🔥 **Current streak: {streak} day{'s' if streak != 1 else ''}**" if streak > 0 else ""
+    review_line = (
+        f"\n\n**Targeted review from your last assessment:** {entry['review_focus']}"
+        if entry.get("review_focus") else ""
+    )
     return (
         f"## Day {entry['day']} — {entry['topic']}\n\n"
-        f"**Focus:** {entry['focus']}{streak_line}\n\n"
+        f"**Focus:** {entry['focus']}{review_line}{streak_line}\n\n"
         f"---\n"
         f"Study this topic, build something, and when ready — type **done** or describe what you learned "
         f"to trigger your Day {entry['day']} assessment quiz."
@@ -324,11 +328,14 @@ def _handle_quiz_answer(user_input: str, cleaned: str, state: dict, chat_id: str
     completed_day = state["current_day"]
 
     if passed:
+        state["day_plan"][idx].pop("review_focus", None)
         if state["current_day"] < state["duration_days"]:
             state["current_day"] += 1
         streak = get_streak(chat_id)
         push_notification(chat_id, "success", f"Day {completed_day} complete! 🎉", f"Score: {score}/10 · Streak: {streak} days")
     else:
+        feedback = evaluation.split("\n\n", 1)[-1].strip()
+        state["day_plan"][idx]["review_focus"] = feedback[:500]
         push_notification(chat_id, "warning", f"Day {completed_day} — review needed", f"Score: {score}/10. Revisit the topic before moving on.")
 
     state["awaiting_answers"] = False

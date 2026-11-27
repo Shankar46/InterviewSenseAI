@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="InterviewSense AI — Build career roadmaps, ace technical interviews, and produce professional-grade academic work in one intelligent platform.">
-  <title>InterviewSense AI — Adaptive Intelligence Suite</title>
+  <meta name="description" content="Build a learning plan, strengthen your skills, and practice interviews with InterviewSense—one workspace for study and career growth.">
+  <title>InterviewSense — Learning and Career Growth</title>
 
   <!-- Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -18,6 +18,8 @@
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js"
           integrity="sha384-P0JNneQf81HOl9VwNXK76cQ9VMD6Nfsnepxb0cCOg8+UzEdzgPHAPV4wVQrvYQSx"
           crossorigin="anonymous"></script>
+  <!-- Mermaid diagram renderer -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
 
   <!-- Styles -->
   <link rel="stylesheet" href="style.css">
@@ -28,41 +30,192 @@
      AUTHENTICATION SCREEN
 ══════════════════════════════════════════════════════════ -->
 <div id="auth-screen">
-  <div class="auth-glow auth-glow-1"></div>
-  <div class="auth-glow auth-glow-2"></div>
-  
-  <div class="auth-card">
-    <div class="auth-logo">InterviewSense AI</div>
-    <h2 class="auth-title" id="auth-card-title">Welcome Back</h2>
-    <p class="auth-subtitle" id="auth-card-subtitle">Please sign in to access your intelligence suite.</p>
-    
-    <form id="auth-form" novalidate>
-      <div class="auth-form-group">
-        <label for="auth-username" class="auth-label">Username</label>
-        <div class="auth-input-wrapper">
-          <span class="auth-input-icon">👤</span>
-          <input type="text" id="auth-username" name="username" required placeholder="Enter your username" autocomplete="username" autocapitalize="none" spellcheck="false">
-        </div>
-      </div>
-      
-      <div class="auth-form-group">
-        <label for="auth-password" class="auth-label">Password</label>
-        <div class="auth-input-wrapper">
-          <span class="auth-input-icon">🔒</span>
-          <input type="password" id="auth-password" name="password" required maxlength="1024" placeholder="Enter your password" autocomplete="current-password">
-        </div>
-      </div>
-      
-      <button type="submit" class="auth-submit-btn" id="auth-submit-btn">
-        <span>Sign In</span>
-      </button>
-    </form>
-    
-    <div class="auth-toggle-text">
-      <span id="auth-toggle-msg">Don't have an account?</span>
-      <button type="button" class="auth-toggle-btn" id="auth-toggle-btn">Sign Up</button>
+  <header class="site-header">
+    <a class="site-brand" href="#home" aria-label="InterviewSense home">
+      <span class="site-brand-mark" aria-hidden="true">IS</span>
+      <span>Interview<span class="site-brand-accent">Sense</span></span>
+    </a>
+    <nav class="site-nav" aria-label="Main navigation">
+      <a href="#how-it-works">How it works</a>
+      <a href="#learning-tools">Learning tools</a>
+    </nav>
+    <div class="site-header-actions">
+      <button class="site-signin-btn" type="button" data-auth-mode="login" data-auth-scroll>Sign in</button>
+      <button class="site-get-started" type="button" data-auth-mode="signup" data-auth-scroll>Get started</button>
     </div>
-  </div>
+  </header>
+
+  <main id="home" class="landing-main">
+    <section class="landing-hero" aria-labelledby="landing-title">
+      <div class="landing-hero-copy">
+        <p class="landing-eyebrow"><span class="eyebrow-dot"></span> A clearer way to learn and grow</p>
+        <h1 id="landing-title">Learn with a plan.<br><span>Move forward.</span></h1>
+        <p class="landing-lede">
+          Turn your goals into a learning path you can follow. Build knowledge, practice interviews,
+          and see what to work on next—all in one place.
+        </p>
+        <div class="landing-hero-actions">
+          <button class="landing-primary-btn" type="button" data-auth-mode="signup" data-auth-scroll>
+            Create your free account
+          </button>
+          <a class="landing-text-link" href="#how-it-works">Explore the platform</a>
+        </div>
+        <div class="landing-value-points" aria-label="Platform benefits">
+          <span>Learn at your own pace</span>
+          <span>Practice with purpose</span>
+          <span>Keep your progress together</span>
+        </div>
+      </div>
+
+      <div class="landing-hero-aside">
+        <div class="auth-card">
+          <div class="auth-card-kicker">YOUR NEXT STEP STARTS HERE</div>
+          <h2 class="auth-title" id="auth-card-title">Welcome Back</h2>
+          <p class="auth-subtitle" id="auth-card-subtitle">Sign in to pick up where you left off.</p>
+
+          <form id="auth-form" novalidate>
+            <div class="auth-form-group" id="auth-name-group" hidden>
+              <label for="auth-full-name" class="auth-label">Full name</label>
+              <div class="auth-input-wrapper">
+                <input type="text" id="auth-full-name" name="full_name" maxlength="100" autocomplete="name" placeholder="Your name">
+              </div>
+            </div>
+
+            <div class="auth-form-group">
+              <label for="auth-identifier" class="auth-label" id="auth-identifier-label">Email or username</label>
+              <div class="auth-input-wrapper">
+                <input type="text" id="auth-identifier" name="identifier" required maxlength="254" placeholder="Email address or username" autocomplete="username" autocapitalize="none" spellcheck="false">
+              </div>
+            </div>
+
+            <div class="auth-form-group" id="auth-phone-group" hidden>
+              <label for="auth-phone" class="auth-label">Phone <span class="auth-label-optional">Optional</span></label>
+              <div class="auth-input-wrapper">
+                <input type="tel" id="auth-phone" name="phone" maxlength="24" placeholder="Your phone number" autocomplete="tel">
+              </div>
+            </div>
+
+            <div class="auth-form-group">
+              <label for="auth-password" class="auth-label">Password</label>
+              <div class="auth-input-wrapper">
+                <input type="password" id="auth-password" name="password" required maxlength="1024" placeholder="Your password" autocomplete="current-password">
+              </div>
+            </div>
+
+            <button type="submit" class="auth-submit-btn" id="auth-submit-btn">
+              <span>Sign In</span>
+            </button>
+          </form>
+
+          <div class="auth-toggle-text">
+            <span id="auth-toggle-msg">New to InterviewSense?</span>
+            <button type="button" class="auth-toggle-btn" id="auth-toggle-btn">Create an account</button>
+          </div>
+          <p class="auth-card-note">Keep your study sessions and learning progress together in one place.</p>
+        </div>
+        <div class="landing-aside-note">
+          <span><strong>One space for your next chapter</strong><br>Study, build career skills, and prepare for interviews.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="learning-preview" aria-label="Example learning pathway">
+      <div class="preview-heading">
+        <div>
+          <span class="preview-label">A SAMPLE LEARNING PATH</span>
+          <h2>Small steps. Real momentum.</h2>
+        </div>
+        <span class="preview-sample-tag">Example</span>
+      </div>
+      <div class="preview-path">
+        <div class="preview-path-item is-complete">
+          <span class="path-marker" aria-hidden="true">1</span>
+          <span><strong>Build your foundations</strong><small>Learn the core concepts</small></span>
+        </div>
+        <span class="path-connector" aria-hidden="true"></span>
+        <div class="preview-path-item is-current">
+          <span class="path-marker" aria-hidden="true">2</span>
+          <span><strong>Practice what you know</strong><small>Apply skills with guided tasks</small></span>
+        </div>
+        <span class="path-connector" aria-hidden="true"></span>
+        <div class="preview-path-item">
+          <span class="path-marker" aria-hidden="true">3</span>
+          <span><strong>Get ready for what's next</strong><small>Prepare for your next opportunity</small></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="how-it-works" class="landing-section">
+      <div class="section-heading">
+        <p class="landing-eyebrow">HOW IT WORKS</p>
+        <h2>A learning experience built around <span>your goals</span></h2>
+        <p>Start with what you want to achieve. InterviewSense helps turn it into practical next steps.</p>
+      </div>
+      <div class="steps-grid">
+        <article class="step-card">
+          <span class="step-number">01</span>
+          <h3>Choose your direction</h3>
+          <p>Set a study topic or career goal and choose the kind of support you need.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">02</span>
+          <h3>Learn through practice</h3>
+          <p>Work through clear explanations, focused tasks, and interview questions.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">03</span>
+          <h3>See your progress</h3>
+          <p>Review your learning history and use feedback to decide what to strengthen next.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="learning-tools" class="landing-section tools-section">
+      <div class="section-heading">
+        <p class="landing-eyebrow">TOOLS FOR THE WAY YOU LEARN</p>
+        <h2>From the classroom to your <span>next opportunity</span></h2>
+        <p>Bring study, career development, and interview preparation into one focused workspace.</p>
+      </div>
+      <div class="tools-grid">
+        <article class="tool-card">
+          <p class="tool-category">STUDY &amp; RESEARCH</p>
+          <h3>Make difficult topics easier to work through</h3>
+          <p>Turn a topic or study document into organized notes, assignments, and concept explanations.</p>
+          <span class="tool-card-link">A focused space for understanding</span>
+        </article>
+        <article class="tool-card">
+          <p class="tool-category">CAREER ROADMAP</p>
+          <h3>Know what to learn for the role you want</h3>
+          <p>Follow a day-by-day learning plan with practice tasks and free learning resources.</p>
+          <span class="tool-card-link">Build skills one step at a time</span>
+        </article>
+        <article class="tool-card">
+          <p class="tool-category">INTERVIEW PRACTICE</p>
+          <h3>Walk into interviews feeling more prepared</h3>
+          <p>Practice role-relevant questions and get feedback to help you improve your answers.</p>
+          <span class="tool-card-link">Practice at your own pace</span>
+        </article>
+      </div>
+    </section>
+
+    <section class="landing-bottom-cta">
+      <div>
+        <p class="landing-eyebrow">YOUR GOALS, YOUR NEXT STEP</p>
+        <h2>Ready to make progress?</h2>
+        <p>Create an account and start building a learning routine that works for you.</p>
+      </div>
+      <button class="landing-primary-btn" type="button" data-auth-mode="signup" data-auth-scroll>
+        Get started
+      </button>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <a class="site-brand footer-brand" href="#home">
+      <span class="site-brand-mark" aria-hidden="true">IS</span>
+      <span>Interview<span class="site-brand-accent">Sense</span></span>
+    </a>
+    <span>Learn with intention. Grow with confidence.</span>
+  </footer>
 </div>
 
 <!-- ══════════════════════════════════════════════════════════
@@ -70,36 +223,37 @@
 ══════════════════════════════════════════════════════════ -->
 <div id="gateway">
   <div class="gw-inner">
-    <div class="gw-logo">InterviewSense AI</div>
-    <div class="gateway-settings-bar">
-      <span id="gateway-user-badge" class="user-badge-text">👤 <span id="gateway-username-display"></span></span>
-      <button id="gateway-logout-btn" class="settings-btn" type="button" title="Sign Out">🚪 Logout</button>
-      <span id="gateway-key-status" class="key-status-badge shared">Shared Groq Key</span>
-      <button id="gateway-key-btn" class="settings-btn" type="button">🔑 Setup API Key</button>
-    </div>
-    <h1 class="gw-title">Your Adaptive<br>Intelligence Suite</h1>
+    <header class="gw-header">
+      <div class="gw-logo">Interview<span>Sense</span></div>
+      <div class="gateway-settings-bar">
+        <span id="gateway-user-badge" class="user-badge-text"><span id="gateway-username-display"></span></span>
+        <span id="gateway-key-status" class="key-status-badge shared">Shared AI access</span>
+        <button id="gateway-key-btn" class="settings-btn" type="button">API settings</button>
+        <button id="gateway-logout-btn" class="settings-btn" type="button" title="Sign out">Sign out</button>
+      </div>
+    </header>
+    <h1 class="gw-title">Choose your workspace</h1>
     <p class="gw-sub">
-      Build career roadmaps, ace technical interviews,<br>
-      and produce professional-grade academic work — all in one place.
+      Continue studying, build skills for a role, or prepare for an interview.
     </p>
     <div class="portal-grid">
       <button class="portal-card study" id="choose-study" type="button">
         <div class="card-badge">ST</div>
         <h3>Study &amp; Research</h3>
-        <p>Upload documents, generate exam notes, assignments, research papers, and professional reports.</p>
-        <div class="card-arrow">Enter Workspace →</div>
+        <p>Turn study topics and documents into clear notes, assignments, and explanations.</p>
+        <div class="card-arrow">Open study workspace</div>
       </button>
       <button class="portal-card career" id="choose-career" type="button">
         <div class="card-badge">CA</div>
-        <h3>Career Accelerator</h3>
-        <p>Build adaptive learning roadmaps, track daily progress, and run simulated technical mock interviews.</p>
-        <div class="card-arrow">Launch Suite →</div>
+        <h3>Career Roadmap</h3>
+        <p>Build a practical learning plan for your target role and track your progress.</p>
+        <div class="card-arrow">View your roadmap</div>
       </button>
       <button class="portal-card interview" id="choose-interview" type="button">
         <div class="card-badge">IV</div>
-        <h3>Interview Assistant</h3>
-        <p>Paste your JD and resume, pick a company — get tailored interview questions with instant AI feedback.</p>
-        <div class="card-arrow">Start Interview →</div>
+        <h3>Interview Practice</h3>
+        <p>Practice role-relevant questions and review feedback on your answers.</p>
+        <div class="card-arrow">Start practicing</div>
       </button>
     </div>
   </div>
@@ -112,22 +266,22 @@
 
   <!-- TOPBAR -->
   <div class="topbar">
-    <button class="tb-btn" id="sidebar-toggle" style="padding:0 10px;font-size:16px;" title="Toggle sidebar">☰</button>
+    <button class="tb-btn sidebar-toggle-btn" id="sidebar-toggle" type="button" title="Toggle sessions" aria-label="Toggle sessions">Sessions</button>
     <span class="topbar-logo">Interview<span>Sense</span></span>
-    <span class="env-badge study" id="env-badge">📚 Study Mode</span>
+    <span class="env-badge study" id="env-badge">Study workspace</span>
 
     <div class="topbar-actions">
-      <span id="topbar-user-badge" class="user-badge-text">👤 <span id="topbar-username-display"></span></span>
-      <button class="tb-btn" id="logout-btn" title="Sign Out">🚪 Logout</button>
-      <button class="tb-btn" id="api-key-btn" title="Configure API Key">🔑 API Key</button>
-      <button class="tb-btn" id="voice-toggle-btn" style="display:none;" title="Toggle Speech Output">🔊 Voice: On</button>
-      <button class="tb-btn" id="ide-toggle-btn" style="display:none" title="Toggle Code Editor">💻 Editor</button>
-      <button class="tb-btn" id="weekly-interview-btn" style="display:none;" title="Mandatory weekly mock interview. Complete this mock interview to mark the last 2 days of this week as completed.">🎯 Weekly Mock Interview</button>
-      <button class="notif-btn" id="notif-btn" title="Notifications">
-        🔔
+      <span id="topbar-user-badge" class="user-badge-text"><span id="topbar-username-display"></span></span>
+      <button class="tb-btn" id="voice-toggle-btn" style="display:none;" title="Toggle speech output">Voice on</button>
+      <button class="tb-btn" id="ide-toggle-btn" style="display:none" title="Toggle code editor">Editor</button>
+      <button class="tb-btn" id="weekly-interview-btn" style="display:none;" title="Complete this interview practice to update your weekly progress.">Weekly practice</button>
+      <button class="tb-btn" id="api-key-btn" title="Configure API access">API settings</button>
+      <button class="notif-btn" id="notif-btn" type="button" title="Notifications">
+        Notifications
         <div class="notif-dot" id="notif-dot"></div>
       </button>
-      <button class="tb-btn" id="switch-btn">Switch Workspace</button>
+      <button class="tb-btn" id="switch-btn" type="button">Workspaces</button>
+      <button class="tb-btn" id="logout-btn" type="button" title="Sign out">Sign out</button>
     </div>
   </div>
 
@@ -138,7 +292,7 @@
     <div class="sidebar" id="sidebar">
       <div class="sidebar-head">
         <h3>Sessions</h3>
-        <button class="new-chat-btn" id="new-chat-btn" title="New session">+</button>
+        <button class="new-chat-btn" id="new-chat-btn" type="button" title="New session">New</button>
       </div>
       <div id="chat-list"></div>
     </div>
@@ -150,16 +304,15 @@
       <div id="interview-config-bar">
         <!-- Collapsed summary row (shown after interview starts) -->
         <div class="ic-collapsed-row">
-          <span class="ic-session-icon">🎯</span>
-          <span class="ic-session-label" id="ic-session-label">New Interview Session</span>
-          <button class="ic-expand-btn" id="ic-expand-btn" type="button" title="Edit setup">✏️ Edit</button>
+          <span class="ic-session-label" id="ic-session-label">New interview practice</span>
+          <button class="ic-expand-btn" id="ic-expand-btn" type="button" title="Edit setup">Edit setup</button>
         </div>
         <!-- Progress bar (shown during interview) -->
         <div id="interview-progress">
           <div class="ip-track">
             <div class="ip-fill" id="ip-fill"></div>
           </div>
-          <span class="ip-label" id="ip-label">Q1 / 10</span>
+          <span class="ip-label" id="ip-label">Question 1 · Adaptive</span>
           <span class="ip-score" id="ip-score"></span>
         </div>
         <!-- Expandable setup form -->
@@ -170,110 +323,120 @@
               <input type="text" class="ic-input" id="ic-role" placeholder="e.g. Senior Backend Engineer" autocomplete="off">
             </div>
             <div class="ic-field">
-              <label class="ic-label" for="ic-company">Company</label>
+              <label class="ic-label" for="ic-company">Company <span class="ic-opt">(optional)</span></label>
               <input type="text" class="ic-input" id="ic-company" placeholder="e.g. Google" autocomplete="off">
             </div>
           </div>
-          <div class="ic-row">
-            <div class="ic-field">
-              <label class="ic-label" for="ic-domain">Interview Domain</label>
-              <select class="ic-input" id="ic-domain">
-                <option value="it">IT / Technical (e.g. Software, ML Engineer)</option>
-                <option value="non-it">Non-IT (e.g. Business Analyst, Consulting)</option>
-              </select>
+          <details class="ic-optional-context">
+            <summary>Tailor the interview (optional)</summary>
+            <p class="ic-context-note">Choose a round or add a job description or resume for more targeted questions.</p>
+            <div class="ic-row">
+              <div class="ic-field">
+                <label class="ic-label" for="ic-domain">Interview domain</label>
+                <select class="ic-input" id="ic-domain">
+                  <option value="it">IT / Technical (e.g. Software, ML Engineer)</option>
+                  <option value="non-it">Non-IT (e.g. Business Analyst, Consulting)</option>
+                </select>
+              </div>
+              <div class="ic-field">
+                <label class="ic-label" for="ic-round">Round type</label>
+                <select class="ic-input" id="ic-round">
+                  <option value="tech">Technical / Functional Round</option>
+                  <option value="hr">HR / Managerial Round</option>
+                </select>
+              </div>
             </div>
-            <div class="ic-field">
-              <label class="ic-label" for="ic-round">Round Type</label>
-              <select class="ic-input" id="ic-round">
-                <option value="tech">Technical / Functional Round</option>
-                <option value="hr">HR / Managerial Round</option>
-              </select>
+            <div class="ic-row ic-row-full">
+              <div class="ic-field ic-field-full">
+                <label class="ic-label" for="ic-jd">Job description <span class="ic-opt">(optional)</span></label>
+                <textarea class="ic-textarea" id="ic-jd" rows="3" placeholder="Paste the job description to focus questions on its requirements…"></textarea>
+              </div>
             </div>
-          </div>
-          <div class="ic-row ic-row-full">
-            <div class="ic-field ic-field-full">
-              <label class="ic-label" for="ic-jd">Job Description <span class="ic-opt">(paste or leave blank)</span></label>
-              <textarea class="ic-textarea" id="ic-jd" rows="3" placeholder="Paste the job description here — the more detail, the better the questions…"></textarea>
-            </div>
-          </div>
-          <div class="ic-row ic-row-full">
-            <div class="ic-field ic-field-full">
-              <label class="ic-label" for="ic-resume-file">Your Resume / Profile <span class="ic-opt">(PDF or DOCX)</span></label>
-              <div class="ic-upload-zone" id="ic-upload-zone">
-                <input type="file" id="ic-resume-file" accept=".pdf,.docx,.doc,.txt" hidden>
-                <div class="ic-upload-prompt" id="ic-upload-prompt">
-                  <span class="ic-upload-icon">📄</span>
-                  <div class="ic-upload-text">
-                    <span class="ic-upload-title">Drop your resume here</span>
-                    <span class="ic-upload-sub">or <button type="button" class="ic-browse-btn" id="ic-browse-btn">browse files</button> — PDF, DOCX, TXT</span>
+            <div class="ic-row ic-row-full">
+              <div class="ic-field ic-field-full">
+                <label class="ic-label" for="ic-resume-file">Resume or profile <span class="ic-opt">(optional)</span></label>
+                <div class="ic-upload-zone" id="ic-upload-zone">
+                  <input type="file" id="ic-resume-file" accept=".pdf,.docx,.txt" hidden>
+                  <div class="ic-upload-prompt" id="ic-upload-prompt">
+                    <div class="ic-upload-text">
+                      <span class="ic-upload-title">Add a resume or profile</span>
+                      <span class="ic-upload-sub">or <button type="button" class="ic-browse-btn" id="ic-browse-btn">browse files</button> — PDF, DOCX, TXT</span>
+                    </div>
                   </div>
-                </div>
-                <div class="ic-file-selected" id="ic-file-selected" style="display:none">
-                  <span class="ic-file-icon">✅</span>
-                  <span class="ic-file-name" id="ic-file-name"></span>
-                  <button type="button" class="ic-file-clear" id="ic-file-clear" title="Remove file">✕</button>
+                  <div class="ic-file-selected" id="ic-file-selected" style="display:none">
+                    <span class="ic-file-name" id="ic-file-name"></span>
+                    <button type="button" class="ic-file-clear" id="ic-file-clear" title="Remove file">Remove</button>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          </details>
           <div class="ic-actions">
-            <button class="ic-start-btn" id="ic-start-btn" type="button">🎯 Start Mock Interview</button>
-            <button class="ic-minimize-btn" id="ic-minimize-btn" type="button">➖ Minimize</button>
-            <button class="ic-reset-btn" id="ic-reset-btn" type="button">↺ Reset</button>
+            <button class="ic-start-btn" id="ic-start-btn" type="button">Start interview practice</button>
+            <button class="ic-minimize-btn" id="ic-minimize-btn" type="button">Minimize</button>
+            <button class="ic-reset-btn" id="ic-reset-btn" type="button">Reset</button>
           </div>
         </div>
       </div>
 
       <!-- CAREER CONFIG BAR -->
       <div id="career-config-bar">
-        <div class="cc-field">
-          <span class="cc-label">Target Role</span>
+        <div class="cc-field cc-role-field">
+          <label class="cc-label" for="cc-role">Target role</label>
           <input type="text" class="cc-input" id="cc-role" value="Python Developer" size="20" placeholder="e.g. Python Developer">
         </div>
-        <div class="cc-field">
-          <span class="cc-label">Duration</span>
-          <select class="cc-input" id="cc-duration">
-            <option value="30 days">30 Days</option>
-            <option value="60 days">60 Days</option>
-          </select>
-        </div>
-        <div class="cc-field">
-          <span class="cc-label">Hours / Day</span>
-          <select class="cc-input" id="cc-hours">
-            <option value="2">2 hrs</option>
-            <option value="4">4 hrs</option>
-          </select>
-        </div>
-        <div class="cc-field">
-          <span class="cc-label">Experience</span>
-          <select class="cc-input" id="cc-level">
-            <option value="beginner">Beginner</option>
-            <option value="intermediate">Intermediate</option>
-          </select>
-        </div>
-        <div class="cc-field">
-          <span class="cc-label">DSA Track</span>
-          <select class="cc-input" id="cc-dsa">
-            <option value="yes">Enabled</option>
-            <option value="no">Disabled</option>
-          </select>
-        </div>
+        <details class="cc-preferences">
+          <summary>Plan preferences</summary>
+          <div class="cc-preference-fields">
+            <div class="cc-field">
+              <label class="cc-label" for="cc-duration">Duration</label>
+              <select class="cc-input" id="cc-duration">
+                <option value="30 days">30 days</option>
+                <option value="60 days">60 days</option>
+              </select>
+            </div>
+            <div class="cc-field">
+              <label class="cc-label" for="cc-hours">Hours per day</label>
+              <select class="cc-input" id="cc-hours">
+                <option value="2">2 hours</option>
+                <option value="4">4 hours</option>
+              </select>
+            </div>
+            <div class="cc-field">
+              <label class="cc-label" for="cc-level">Experience</label>
+              <select class="cc-input" id="cc-level">
+                <option value="beginner">Beginner</option>
+                <option value="intermediate">Intermediate</option>
+              </select>
+            </div>
+            <div class="cc-field">
+              <label class="cc-label" for="cc-dsa">DSA track</label>
+              <select class="cc-input" id="cc-dsa">
+                <option value="yes">Included</option>
+                <option value="no">Not included</option>
+              </select>
+            </div>
+          </div>
+        </details>
+        <button class="btn btn-primary cc-generate-btn" id="cc-generate-btn" type="button">Generate roadmap</button>
       </div>
 
       <!-- STUDY TOOLBAR -->
       <div id="study-toolbar">
-        <button class="task-pill active" data-task="notes"      type="button">📝 Notes</button>
-        <button class="task-pill"        data-task="assignment" type="button">📋 Assignment</button>
-        <button class="task-pill"        data-task="research"   type="button">🔬 Research</button>
-        <button class="task-pill"        data-task="report"     type="button">📊 Report</button>
-        <button class="task-pill"        data-task="explainer"  type="button">💡 Explainer</button>
-        <select id="mode-select" class="mode-select">
-          <option>2 Marks</option>
-          <option>5 Marks</option>
-          <option selected>10 Marks</option>
-        </select>
+        <button class="task-pill active" data-task="notes"      type="button">Notes</button>
+        <button class="task-pill"        data-task="assignment" type="button">Assignment help</button>
+        <button class="task-pill"        data-task="research"   type="button">Research paper</button>
+        <button class="task-pill"        data-task="report"     type="button">Report</button>
+        <button class="task-pill"        data-task="explainer"  type="button">Explainer</button>
+        <label class="mode-select-wrap" id="mode-select-wrap">
+          <span>Answer length</span>
+          <select id="mode-select" class="mode-select">
+            <option>2 Marks</option>
+            <option>5 Marks</option>
+            <option selected>10 Marks</option>
+          </select>
+        </label>
       </div>
-
       <!-- CHAT VIEW -->
       <div id="chat-view">
         <div id="messages-wrap"></div>
@@ -281,7 +444,7 @@
         <!-- IDE PANEL -->
         <div id="ide-panel" style="display:none">
           <div class="ide-head">
-            <span>💻 Code Editor</span>
+            <span>Code editor</span>
             <div class="ide-actions">
               <select id="ide-lang" class="ide-select">
                 <option value="python">Python</option>
@@ -329,7 +492,7 @@
         <div id="notif-panel">
           <div class="np-head">
             <h3>Notifications</h3>
-            <button class="np-close" id="np-close" type="button">✕</button>
+            <button class="np-close" id="np-close" type="button" aria-label="Close notifications">Close</button>
           </div>
           <div id="notif-list">
             <div class="np-empty" id="np-empty">No notifications yet</div>
@@ -342,9 +505,8 @@
       <div class="input-zone">
         <!-- File preview badge -->
         <div id="file-badge">
-          <span>📎</span>
           <span id="file-name"></span>
-          <button class="fb-clear" id="file-badge-clear" type="button" title="Remove file">✕</button>
+          <button class="fb-clear" id="file-badge-clear" type="button" title="Remove file">Remove</button>
         </div>
 
         <div class="input-row">
@@ -353,34 +515,33 @@
 
           <!-- Attach / tools button -->
           <div class="attach-wrap">
-            <button class="attach-btn" id="attach-btn" type="button" title="Tools">⊕</button>
-            <div class="attach-menu" id="attach-menu">
-              <button class="am-item" data-action="upload"   type="button">📎 Upload Document</button>
-              <button class="am-item" data-task="notes"      type="button">📝 Exam Notes</button>
-              <button class="am-item" data-task="assignment" type="button">📋 Assignment</button>
-              <button class="am-item" data-task="research"   type="button">🔬 Research Paper</button>
-              <button class="am-item" data-task="report"     type="button">📊 Business Report</button>
-              <button class="am-item" data-task="explainer"  type="button">💡 Concept Explainer</button>
-            </div>
+            <button class="attach-btn" id="attach-btn" type="button" title="Attach a document">Attach</button>
           </div>
 
           <!-- Message input -->
           <textarea id="user-input" rows="1" placeholder="Ask anything academic, upload a PDF, or request notes…"></textarea>
 
           <!-- Send -->
-          <button class="send-btn" id="send-btn" type="button" title="Send">➤</button>
+          <button class="send-btn" id="send-btn" type="button" title="Send">Send</button>
         </div>
       </div>
 
       <!-- INTERVIEW INPUT ZONE -->
       <div class="input-zone interview-input-zone" id="interview-input-zone" style="display:none">
         <div class="input-row">
-          <button class="mic-btn" id="iw-mic-btn" type="button" title="Speak Answer">🎙️</button>
-          <textarea class="iw-answer-input" id="iw-answer-input" rows="2" placeholder="Type your answer or click the mic to speak…"></textarea>
-          <button class="send-btn iw-send-btn" id="iw-send-btn" type="button" title="Submit answer">➤</button>
+          <button class="mic-btn" id="iw-mic-btn" type="button" title="Speak answer">Speak</button>
+          <textarea class="iw-answer-input" id="iw-answer-input" rows="2" placeholder="Speak your answer or type it here…"></textarea>
+          <button class="send-btn iw-send-btn" id="iw-send-btn" type="button" title="Submit answer">Submit</button>
         </div>
         <div class="mic-status-bar" id="iw-mic-status" style="display: none;">
-          <span class="mic-dot"></span> Listening... speak your answer clearly.
+          <span class="mic-dot"></span> Listening… select Stop when you’re ready to submit.
+        </div>
+        <div class="iw-interview-options">
+          <button class="iw-camera-toggle" id="iw-camera-toggle" type="button" aria-pressed="false">Camera preview</button>
+          <span class="iw-camera-privacy">Optional self-view only. Video stays on this device and is not recorded or uploaded.</span>
+        </div>
+        <div class="iw-camera-preview" id="iw-camera-preview" style="display:none">
+          <video id="iw-camera-video" autoplay muted playsinline aria-label="Local camera self-view"></video>
         </div>
       </div>
 
@@ -388,22 +549,12 @@
   </div><!-- /main-layout -->
 </div><!-- /app -->
 
-<!-- Fullscreen Lock Overlay -->
-<div id="fullscreen-lock-overlay" style="display: none;">
-  <div class="fs-lock-content">
-    <div class="fs-lock-icon">🔒</div>
-    <h2>Fullscreen Required</h2>
-    <p>Mock interviews are conducted in fullscreen mode to simulate a genuine, focused interview environment.</p>
-    <button class="fs-btn" id="fs-resume-btn">Resume Fullscreen</button>
-  </div>
-</div>
-
 <!-- API Key Configuration Modal -->
 <div id="api-key-modal" class="modal-overlay" style="display: none;">
   <div class="modal-content">
     <div class="modal-header">
-      <h3>🔑 Groq API Key Setup</h3>
-      <button class="modal-close" id="api-key-close-btn" type="button">✕</button>
+      <h3>AI access settings</h3>
+      <button class="modal-close" id="api-key-close-btn" type="button" aria-label="Close settings">Close</button>
     </div>
     <div class="modal-body">
       <p class="modal-desc">
@@ -415,7 +566,7 @@
         <label for="modal-groq-key" class="form-label">Groq API Key (GROQ_API_KEY)</label>
         <div class="api-key-input-container">
           <input type="password" id="modal-groq-key" placeholder="gsk_..." autocomplete="off">
-          <button id="toggle-groq-key-visibility" class="visibility-btn" type="button" title="Show/Hide Key">👁️</button>
+          <button id="toggle-groq-key-visibility" class="visibility-btn" type="button" title="Show or hide key">Show</button>
         </div>
       </div>
 
@@ -425,7 +576,7 @@
       </div>
 
       <div class="setup-guide">
-        <h4>📋 How to get a Groq API Key:</h4>
+        <h4>How to get an API key</h4>
         <ol>
           <li>Create or log in to your account at <a href="https://console.groq.com/" target="_blank" rel="noopener noreferrer">GroqCloud</a>.</li>
           <li>Open <strong>API Keys</strong> and create a new key.</li>
@@ -434,9 +585,8 @@
       </div>
       
       <div class="video-reference-container">
-        <h4>🔑 Groq API Keys:</h4>
+        <h4>Manage API keys</h4>
         <div class="video-placeholder-card">
-          <div class="video-card-icon">🔑</div>
           <div class="video-card-details">
             <strong>Create a Groq API Key</strong>
             <span>Manage API keys in your GroqCloud account</span>
@@ -444,6 +594,87 @@
           <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer" class="watch-video-btn">Open API Keys</a>
         </div>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- Visual Confirmation Modal -->
+<div id="visual-confirm-modal" class="modal-overlay" style="display: none;">
+  <div class="modal-confirm-card">
+    <h3 class="modal-confirm-title">Visual Format Advisory</h3>
+    <p class="modal-confirm-desc" id="visual-confirm-desc">
+      A diagram or interactive animation explains this concept faster and clearer. Generate a video anyway?
+    </p>
+    <div class="modal-confirm-actions">
+      <button class="btn btn-secondary" id="vc-cancel-btn" type="button">Use Diagram</button>
+      <button class="btn btn-primary" id="vc-proceed-btn" type="button">Generate Video Anyway</button>
+    </div>
+  </div>
+</div>
+
+<!-- Visual & Video Asset Player Modal -->
+<div id="visual-asset-modal" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 820px; width: 95%;">
+    <div class="modal-header">
+      <h3 id="vam-title">Visual Concept Player</h3>
+      <button class="modal-close" id="vam-close-btn" type="button" aria-label="Close visual player">Close</button>
+    </div>
+    <div class="modal-body">
+      <!-- Format Switcher Bar -->
+      <div class="visual-format-selector" id="vam-format-bar">
+        <span class="visual-format-label">Select Format:</span>
+        <button class="vf-btn" data-format="diagram" id="vam-fmt-diagram" type="button">Diagram</button>
+        <button class="vf-btn" data-format="animation" id="vam-fmt-animation" type="button">Animation</button>
+        <button class="vf-btn vf-video" data-format="video" id="vam-fmt-video" type="button">Video</button>
+      </div>
+
+      <!-- Stage & Canvas -->
+      <div class="visual-display-stage" id="vam-stage">
+        <div class="visual-display-header">
+          <span id="vam-stage-status">Ready</span>
+          <span id="vam-stage-badge"></span>
+        </div>
+        <div class="visual-render-content" id="vam-content">
+          <!-- Dynamic diagram / animation / video / progress renders here -->
+        </div>
+        <div class="anim-player-controls" id="vam-anim-controls" style="display: none;">
+          <button class="anim-ctrl-btn" id="anim-prev-btn" type="button">Previous</button>
+          <button class="anim-ctrl-btn" id="anim-play-btn" type="button">Play</button>
+          <button class="anim-ctrl-btn" id="anim-next-btn" type="button">Next</button>
+          <button class="anim-ctrl-btn" id="anim-reset-btn" type="button">Reset</button>
+          <select class="anim-speed-select" id="anim-speed-select">
+            <option value="0.5">0.5x Speed</option>
+            <option value="1" selected>1.0x Speed</option>
+            <option value="2">2.0x Speed</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Adaptive Interview Performance Report Modal -->
+<div id="adaptive-report-modal" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 760px; width: 95%;">
+    <div class="modal-header">
+      <h3>Interview performance report</h3>
+      <button class="modal-close" id="arm-close-btn" type="button" aria-label="Close report">Close</button>
+    </div>
+    <div class="modal-body" id="arm-body">
+      <!-- Dynamic report content -->
+    </div>
+  </div>
+</div>
+
+<!-- Enriched Roadmap Day Resources Modal -->
+<div id="roadmap-resource-modal" class="modal-overlay" style="display: none;">
+  <div class="modal-content" style="max-width: 680px; width: 95%;">
+    <div class="modal-header">
+      <h3 id="rrm-title">Day Resources & Practice</h3>
+      <button class="modal-close" id="rrm-close-btn" type="button" aria-label="Close resources">Close</button>
+    </div>
+    <div class="modal-body" id="rrm-body">
+      <!-- Dynamic day resources -->
     </div>
   </div>
 </div>

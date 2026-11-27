@@ -6,6 +6,9 @@ const CONFIG = Object.freeze({
   BACKEND_URL: (location.protocol === "file:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")
     ? "http://127.0.0.1:5000"
     : "",
+  // Open index.html?mock=1 locally to use sample responses without a backend.
+  MOCK_MODE: (location.protocol === "file:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")
+    && new URLSearchParams(location.search).get("mock") === "1",
 
   ENDPOINTS: {
     STUDY:            "/api/workspace/generate",

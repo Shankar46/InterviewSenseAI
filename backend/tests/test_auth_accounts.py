@@ -28,6 +28,13 @@ def register(client, name, password=GOOD, ip=None):
     return client.post("/api/auth/register", data={"username": name, "password": password}, headers=headers)
 
 
+def register_profile(client, full_name, email, password=GOOD, phone=""):
+    return client.post(
+        "/api/auth/register",
+        data={"full_name": full_name, "email": email, "phone": phone, "password": password},
+    )
+
+
 def login(client, name, password=GOOD, ip=None, ua=None):
     headers = {}
     if ip:
@@ -59,6 +66,45 @@ def test_signing_up_signs_you_in_immediately(client):
     r = register(client, name)
     assert r.status_code == 201 and r.get_json()["username"] == name
     assert me(client, bearer(r)) == 200
+
+
+def test_profile_signup_and_case_insensitive_email_login(client):
+    r = register_profile(client, "  Ravi Kumar ", "Ravi.Kumar@example.com", phone="+1 415 555 0134")
+    data = r.get_json()
+    assert r.status_code == 201
+    assert data["full_name"] == "Ravi Kumar"
+    assert data["email"] == "Ravi.Kumar@example.com"
+    assert data["username"].startswith("member_")
+    assert client.get("/api/auth/me", headers=bearer(r)).get_json()["full_name"] == "Ravi Kumar"
+
+    signed_in = client.post(
+        "/api/auth/login",
+        data={"identifier": "ravi.kumar@EXAMPLE.com", "password": GOOD},
+    )
+    assert signed_in.status_code == 200
+    assert signed_in.get_json()["username"] == data["username"]
+    with db.get_connection() as conn:
+        profile = conn.execute(
+            "SELECT full_name, email, phone FROM users WHERE username = ?",
+            (data["username"],),
+        ).fetchone()
+    assert tuple(profile) == ("Ravi Kumar", "Ravi.Kumar@example.com", "+1 415 555 0134")
+
+
+def test_profile_signup_allows_omitting_phone_and_rejects_duplicate_email(client):
+    email = f"{uuid.uuid4().hex}@example.com"
+    assert register_profile(client, "Alex Morgan", email).status_code == 201
+    assert register_profile(client, "Another Name", email.upper()).status_code == 409
+    assert register_profile(client, "Sam Taylor", f"{uuid.uuid4().hex}@example.com", phone="not a phone").status_code == 400
+
+
+@pytest.mark.parametrize("full_name,email", [
+    ("", "valid@example.com"),
+    ("Alex Morgan", "not-an-email"),
+])
+def test_profile_signup_requires_name_and_valid_email(client, full_name, email):
+    response = register_profile(client, full_name, email)
+    assert response.status_code == 400
 
 
 def test_usernames_are_unique_ignoring_letter_case(client):
@@ -405,13 +451,16 @@ def test_an_existing_database_is_upgraded_in_place_and_old_logins_keep_working(t
     path = make_legacy_db(tmp_path, ["Alice", "bob"])
     result = run_init_on(path, (
         "con = db.get_connection().__enter__(); "
-        "rows = [dict(r) for r in con.execute('SELECT username, username_lower FROM users ORDER BY user_id')]; "
+        "rows = [dict(r) for r in con.execute('SELECT username, username_lower, email, email_lower, full_name, phone FROM users ORDER BY user_id')]; "
         "idx = [r[1] for r in con.execute('PRAGMA index_list(users)')]; "
         "user = db.verify_user('ALICE', 'legacy-pass-1'); "
         "print(json.dumps({'rows': rows, 'idx': idx, 'login': user and user['username']}))"
     ))
-    assert result["rows"] == [{"username": "Alice", "username_lower": "alice"}, {"username": "bob", "username_lower": "bob"}]
-    assert "idx_users_username_lower" in result["idx"]
+    assert result["rows"] == [
+        {"username": "Alice", "username_lower": "alice", "email": None, "email_lower": None, "full_name": None, "phone": None},
+        {"username": "bob", "username_lower": "bob", "email": None, "email_lower": None, "full_name": None, "phone": None},
+    ]
+    assert "idx_users_username_lower" in result["idx"] and "idx_users_email_lower" in result["idx"]
     assert result["login"] == "Alice"
 
 

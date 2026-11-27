@@ -7,12 +7,17 @@ const Interview = (() => {
   let _isActive    = false;
   let _currentQNum = 0;
   let _totalQ      = 0;
+  let _currentQuestionId = "";
+  let _interviewMode = "legacy";
   let _scores      = [];
   let _resumeFile  = null;   // File object from upload zone
-  let _isFullscreenRequired = false;
+  let _cameraStream = null;
   let _voiceMuted = false;
   let _recognition = null;
   let _isListening = false;
+  let _speechBaseText = "";
+  let _speechTranscript = "";
+  let _hasSpeechTranscript = false;
 
   // ── Getters ───────────────────────────────────────────────
   function _getConfig() {
@@ -21,8 +26,8 @@ const Interview = (() => {
       sessionStorage.removeItem("weekly_interview_career_day");
     }
     return {
-      role:       (document.getElementById("ic-role")?.value    || "").trim() || "Software Engineer",
-      company:    (document.getElementById("ic-company")?.value || "").trim() || "the company",
+      role:       (document.getElementById("ic-role")?.value    || "").trim(),
+      company:    (document.getElementById("ic-company")?.value || "").trim(),
       jdText:     (document.getElementById("ic-jd")?.value      || "").trim(),
       resumeFile: _resumeFile,   // File object (may be null)
       domain:     document.getElementById("ic-domain")?.value || "it",
@@ -99,82 +104,102 @@ const Interview = (() => {
     }
 
     const userApiKey = localStorage.getItem("user_groq_api_key");
-    if (!userApiKey) {
+    if (CONFIG.MOCK_MODE) {
+      UI.showToast("Demo mode uses sample questions and feedback; no AI request is sent.", "info");
+    } else if (!userApiKey) {
       UI.showToast("Using the shared Groq key. You have up to 5 AI questions per UTC day; add your own key to use your account instead.", "info");
     }
 
-    if (!config.resumeFile && !config.jdText) {
-      UI.showToast("Please upload a resume or paste a JD for better questions.", "warning");
-      // Don't block — let them proceed without
-    }
-
-    // Request fullscreen immediately synchronously under user click event handler
-    _enterFullscreen();
-
     // Disable button, show loading
-    if (startBtn) { startBtn.disabled = true; startBtn.textContent = "⏳ Generating questions…"; }
+    if (startBtn) { startBtn.disabled = true; startBtn.textContent = "Preparing questions..."; }
 
     // Show loading placeholder
     Store.clearMessages(chatId);
+    const answerInput = document.getElementById("iw-answer-input");
+    if (answerInput) answerInput.value = "";
     Store.addMessage(chatId, "assistant", "__loading__");
     _renderInterviewMessages(Store.getMessages(chatId));
 
     try {
-      const data = await Api.startInterview({
-        chatId,
-        role:       config.role,
-        company:    config.company,
-        jdText:     config.jdText,
-        resumeFile: config.resumeFile,   // File object or null
-        domain:     config.domain,
-        roundType:  config.roundType,
-        weeklyCareerDay: config.weeklyCareerDay,
-      });
+      _interviewMode = config.weeklyCareerDay
+        ? "legacy"
+        : "adaptive";
+      const data = _interviewMode === "legacy"
+        ? await Api.startInterview({
+          chatId,
+          role: config.role,
+          company: config.company,
+          jdText: config.jdText,
+          resumeFile: config.resumeFile,
+          domain: config.domain,
+          roundType: config.roundType,
+          weeklyCareerDay: config.weeklyCareerDay,
+        })
+        : await Api.startAdaptiveInterview({
+          chatId,
+          role: config.role,
+          company: config.company,
+          jdText: config.jdText,
+          resumeFile: config.resumeFile,
+          domain: config.domain,
+          roundType: config.roundType,
+          difficulty: "challenging",
+        });
 
       Store.removeLoadingMessage(chatId);
       _isActive    = true;
       _currentQNum = 1;
-      _totalQ      = data.total || 10;
+      _totalQ      = _interviewMode === "legacy" ? (data.total || 10) : 0;
       _scores      = [];
+      const question = _interviewMode === "legacy"
+        ? { question_id: "", question: data.question, q_type: data.q_type }
+        : {
+          question_id: data.current_question.question_id,
+          question: data.current_question.text,
+          q_type: data.current_question.type,
+          skill: data.current_question.skill,
+        };
+      _currentQuestionId = question.question_id;
 
       // Collapse config bar, show progress
       _collapseConfig(config.role, config.company);
       _updateProgress();
 
-      // Show IDE and Toggle button if IT + Tech round
-      _setupIDE(config.domain, config.roundType);
+      // The coding panel is only available in the legacy coding workflow.
+      _setupIDE(_interviewMode === "legacy" ? config.domain : "none", config.roundType);
 
       // Persist welcome + first question
       Store.addMessage(chatId, "assistant", `__IQ__${JSON.stringify({
         type: "welcome", text: data.message,
       })}`);
       Store.addMessage(chatId, "assistant", `__IQ__${JSON.stringify({
-        question: data.question,
-        q_type:   data.q_type,
+        ...question,
         q_num:    1,
-        total:    data.total,
+        total:    _totalQ,
+        interview_mode: _interviewMode,
       })}`);
 
       _renderInterviewMessages(Store.getMessages(chatId));
-      _speakText(data.message + ". " + data.question);
+      _speakText(data.message + ". " + question.question);
 
     } catch (err) {
-      // Revert fullscreen on failure
-      _exitFullscreen();
       Store.removeLoadingMessage(chatId);
-      Store.addMessage(chatId, "assistant", `⚠️ ${err.message}`);
+      Store.addMessage(chatId, "assistant", `Error: ${err.message}`);
       _renderInterviewMessages(Store.getMessages(chatId));
       UI.showToast("Failed to start interview.", "error");
     } finally {
-      if (startBtn) { startBtn.disabled = false; startBtn.textContent = "🎯 Start Mock Interview"; }
+      if (startBtn) { startBtn.disabled = false; startBtn.textContent = "Start interview practice"; }
     }
   }
 
   // ── Submit answer ─────────────────────────────────────────────
   async function send() {
-    _stopSpeechRecognition();
+    if (_isListening) {
+      _stopSpeechRecognition();
+      return;
+    }
     if (!_isActive) {
-      UI.showToast("Fill in the form above and click 'Start Mock Interview' first.", "warning");
+      UI.showToast("Fill in the form above and start interview practice first.", "warning");
       return;
     }
 
@@ -192,10 +217,23 @@ const Interview = (() => {
     if (answerEl) answerEl.value = "";
 
     try {
-      const data = await Api.submitAnswer({ chatId, answer, qNum: _currentQNum });
+      const data = _interviewMode === "legacy"
+        ? await Api.submitAnswer({ chatId, answer, qNum: _currentQNum })
+        : await Api.submitAdaptiveAnswer(chatId, {
+          questionId: _currentQuestionId,
+          answerText: answer,
+        });
       Store.removeLoadingMessage(chatId);
 
-      const fb = data.feedback || {};
+      const evaluation = data.feedback || data.evaluation || {};
+      const fb = _interviewMode === "legacy"
+        ? evaluation
+        : {
+          score: evaluation.score,
+          strengths: Array.isArray(evaluation.strengths) ? evaluation.strengths.join(" ") : evaluation.strengths,
+          gaps: Array.isArray(evaluation.gaps) ? evaluation.gaps.join(" ") : evaluation.gaps,
+          overall: evaluation.score == null ? "" : `Response evaluated at ${evaluation.score}/10.`,
+        };
       _scores.push(fb.score || 0);
 
       // Persist feedback
@@ -205,35 +243,64 @@ const Interview = (() => {
         gaps:         fb.gaps,
         model_answer: fb.model_answer,
         overall:      fb.overall,
-        q_num:        data.q_num,
-        total:        data.total,
+        q_num:        _currentQNum,
+        total:        _totalQ,
       })}`);
 
-      if (data.status === "feedback_and_next") {
-        _currentQNum = data.next_q_num;
+      const hasNextQuestion = _interviewMode === "legacy"
+        ? data.status === "feedback_and_next"
+        : Boolean(data.next_question);
+      const isComplete = _interviewMode === "legacy"
+        ? data.status === "feedback_and_complete"
+        : Boolean(data.is_completed);
+      if (hasNextQuestion) {
+        const nextQuestion = _interviewMode === "legacy"
+          ? {
+            question_id: "",
+            question: data.next_question,
+            q_type: data.next_q_type,
+          }
+          : {
+            question_id: data.next_question.question_id,
+            question: data.next_question.text,
+            q_type: data.next_question.type,
+            skill: data.next_question.skill,
+          };
+        _currentQNum = _interviewMode === "legacy" ? data.next_q_num : _currentQNum + 1;
+        _currentQuestionId = nextQuestion.question_id;
         Store.addMessage(chatId, "assistant", `__IQ__${JSON.stringify({
-          question: data.next_question,
-          q_type:   data.next_q_type,
-          q_num:    data.next_q_num,
-          total:    data.total,
+          ...nextQuestion,
+          q_num:    _currentQNum,
+          total:    _totalQ,
+          interview_mode: _interviewMode,
         })}`);
         _updateProgress();
-        _speakText(data.next_question);
+        _speakText(nextQuestion.question);
 
-      } else if (data.status === "feedback_and_complete") {
-        const report = data.report || {};
+      } else if (isComplete) {
+        let rawReport = data.report || {};
+        if (_interviewMode === "adaptive") {
+          try {
+            rawReport = await Api.getAdaptiveReport(chatId);
+          } catch (reportError) {
+            rawReport = { status: "error", message: `Your interview is complete, but the report could not be loaded: ${reportError.message}` };
+          }
+        }
+        const report = _interviewMode === "legacy"
+          ? rawReport
+          : _normalizeAdaptiveReport(rawReport);
         Store.addMessage(chatId, "assistant", `__IR__${JSON.stringify(report)}`);
         _isActive = false;
         _showCompletionBadge();
-        _exitFullscreen();
-        _speakText("The mock interview is complete. Generating your performance report card.");
+        _stopCameraPreview();
+        _speakText("The interview practice is complete. Here is your performance report.");
       }
 
       _renderInterviewMessages(Store.getMessages(chatId));
 
     } catch (err) {
       Store.removeLoadingMessage(chatId);
-      Store.addMessage(chatId, "assistant", `⚠️ ${err.message}`);
+      Store.addMessage(chatId, "assistant", `Error: ${err.message}`);
       _renderInterviewMessages(Store.getMessages(chatId));
       // Nothing was saved on the server, so the same question is still open.
       // Put the answer back so retrying is one click instead of retyping it.
@@ -262,6 +329,8 @@ const Interview = (() => {
         const d = JSON.parse(lastQMsg.content.slice(6));
         _currentQNum = d.q_num;
         _totalQ      = d.total;
+        _interviewMode = d.interview_mode || "legacy";
+        _currentQuestionId = d.question_id || "";
         _isActive    = true;
         _collapseConfig(
           document.getElementById("ic-role")?.value || "",
@@ -269,19 +338,24 @@ const Interview = (() => {
         );
         _updateProgress();
 
-        // Restore IDE state if IT + Tech
+        // Restore IDE state only for legacy interviews that support coding prompts.
         const domain = document.getElementById("ic-domain")?.value || "it";
         const round = document.getElementById("ic-round")?.value || "tech";
-        _setupIDE(domain, round);
-
-        _enterFullscreen();
+        _setupIDE(_interviewMode === "legacy" ? domain : "none", round);
       } catch { /* ignore */ }
     }
     if (hasReport) {
+      const reportMsg = [...messages].reverse().find(m => m.content?.startsWith("__IR__"));
+      if (reportMsg) {
+        try {
+          const reportData = JSON.parse(reportMsg.content.slice(6));
+          _interviewMode = reportData.interview_mode || _interviewMode;
+        } catch { /* ignore */ }
+      }
       _isActive = false;
       _showCompletionBadge();
       _setupIDE("none", "none");
-      _exitFullscreen();
+      _stopCameraPreview();
     }
 
     _renderInterviewMessages(messages);
@@ -350,11 +424,11 @@ const Interview = (() => {
     const d = document.createElement("div");
     d.className = "empty-state";
     d.innerHTML = `
-      <div class="empty-icon">🎯</div>
-      <div class="empty-title">Ready for your mock interview</div>
+      <div class="empty-eyebrow">INTERVIEW PRACTICE</div>
+      <div class="empty-title">Practice a real interview conversation</div>
       <div class="empty-sub">
-        Fill in your role, company, JD and resume above —<br>
-        then click <b>Start Mock Interview</b>
+        Start with a target role. Your interviewer adapts follow-up questions to your answers;
+        add a company or background material when you want more specific practice.
       </div>`;
     return d;
   }
@@ -369,11 +443,17 @@ const Interview = (() => {
 
   function _buildQuestionCard(data) {
     const types = {
-      company: { label: "Company Fit",    emoji: "🏢", cls: "iq-company" },
-      jd:      { label: "Job Description",emoji: "📄", cls: "iq-jd"      },
-      resume:  { label: "Your Experience",emoji: "👤", cls: "iq-resume"  },
-      career:  { label: "Daily Study",    emoji: "📚", cls: "iq-career"  },
-      coding:  { label: "Coding Task",    emoji: "💻", cls: "iq-coding"  },
+      company: { label: "Company fit",     cls: "iq-company" },
+      jd:      { label: "Job description", cls: "iq-jd"      },
+      resume:  { label: "Your experience", cls: "iq-resume"  },
+      career:  { label: "Daily study",     cls: "iq-career"  },
+      coding:  { label: "Coding task",     cls: "iq-coding"  },
+      fundamental: { label: "Core question", cls: "iq-jd" },
+      understanding: { label: "Understanding", cls: "iq-jd" },
+      practical: { label: "Scenario", cls: "iq-company" },
+      deep_dive: { label: "Deep dive", cls: "iq-resume" },
+      follow_up: { label: "Follow-up", cls: "iq-career" },
+      engineering_depth: { label: "Engineering depth", cls: "iq-jd" },
     };
     const t = types[data.q_type] || types.jd;
 
@@ -381,8 +461,9 @@ const Interview = (() => {
     div.className = "iw-question-wrap";
     div.innerHTML = `
       <div class="iw-q-meta">
-        <span class="iq-badge ${t.cls}">${t.emoji} ${t.label}</span>
-        <span class="iq-counter">Question ${data.q_num} of ${data.total}</span>
+        <span class="iq-badge ${t.cls}">${t.label}</span>
+        ${data.skill ? `<span class="iq-skill">${_esc(data.skill)}</span>` : ""}
+        <span class="iq-counter">${_interviewMode === "adaptive" ? `Question ${data.q_num}` : `Question ${data.q_num} of ${data.total}`}</span>
       </div>
       <div class="iw-q-card">
         <div class="iw-q-num">Q${data.q_num}</div>
@@ -409,17 +490,15 @@ const Interview = (() => {
       <div class="iw-fb-body">
         ${fb.strengths ? `
         <div class="iw-fb-section iw-fb-good">
-          <span class="iw-fb-icon">✅</span>
           <div><strong>Strengths</strong><p>${_esc(fb.strengths)}</p></div>
         </div>` : ""}
         ${fb.gaps ? `
         <div class="iw-fb-section iw-fb-bad">
-          <span class="iw-fb-icon">⚠️</span>
           <div><strong>What was missing</strong><p>${_esc(fb.gaps)}</p></div>
         </div>` : ""}
         ${fb.model_answer ? `
         <details class="iw-fb-model">
-          <summary>💡 See model answer</summary>
+          <summary>See a model answer</summary>
           <div class="iw-fb-model-body">${_esc(fb.model_answer)}</div>
         </details>` : ""}
       </div>`;
@@ -430,14 +509,13 @@ const Interview = (() => {
     if (!report || report.status === "report_empty" || report.status === "error") {
       const d = document.createElement("div");
       d.className = "msg assistant";
-      d.innerHTML = `<div class="bubble">⚠️ ${_esc(report?.message || "No data available.")}</div>`;
+      d.innerHTML = `<div class="bubble">Error: ${_esc(report?.message || "No data available.")}</div>`;
       return d;
     }
 
-    const avg = report.avg_score || 0;
+    const avg = report.avg_score ?? report.overall_score ?? 0;
     const sc  = avg >= 8 ? "score-high" : avg >= 6 ? "score-mid" : "score-low";
 
-    const typeEmojis  = { company: "🏢", jd: "📄", resume: "👤", career: "📚" };
     const typeLabels  = { company: "Company Fit", jd: "Technical", resume: "Experience", career: "Daily Study" };
 
     let typeBars = "";
@@ -446,7 +524,7 @@ const Interview = (() => {
       const bsc = avg_t >= 8 ? "score-high" : avg_t >= 6 ? "score-mid" : "score-low";
       typeBars += `
         <div class="ir-type-row">
-          <span class="ir-type-label">${typeEmojis[type] || "•"} ${typeLabels[type] || type}</span>
+          <span class="ir-type-label">${typeLabels[type] || type}</span>
           <div class="ir-type-bar-wrap">
             <div class="ir-type-bar"><div class="ir-type-fill ${bsc}" style="width:${pct}%"></div></div>
           </div>
@@ -473,7 +551,7 @@ const Interview = (() => {
     div.className = "iw-report-card";
     div.innerHTML = `
       <div class="ir-header">
-        <div class="ir-crown">🏆</div>
+        <div class="ir-report-kicker">INTERVIEW PRACTICE</div>
         <div class="ir-title">Interview Complete</div>
         <div class="ir-subtitle">${_esc(report.role || "")} @ ${_esc(report.company || "")}</div>
       </div>
@@ -485,9 +563,9 @@ const Interview = (() => {
         <div class="ir-score-meta">
           <div class="ir-score-label">Overall Score</div>
           <div class="ir-score-detail">
-            ${report.total_questions} questions ·
-            <span style="color:var(--teal)">${report.strong_count} strong</span> ·
-            <span style="color:var(--red)">${report.weak_count} needs work</span>
+            ${report.total_questions ?? report.total_questions_answered ?? 0} questions ·
+            <span style="color:var(--teal)">${report.strong_count ?? 0} strong</span> ·
+            <span style="color:var(--red)">${report.weak_count ?? 0} needs work</span>
           </div>
         </div>
       </div>
@@ -521,7 +599,7 @@ const Interview = (() => {
       ${breakdown ? `<div class="ir-breakdown"><h4>Question Breakdown</h4>${breakdown}</div>` : ""}
 
       <div class="ir-footer">
-        <button class="ir-restart-btn" id="ir-restart-btn-${chatId}" type="button">↺ Start New Interview</button>
+        <button class="ir-restart-btn" id="ir-restart-btn-${chatId}" type="button">Start a new interview</button>
       </div>`;
 
     // Wire restart button after insertion
@@ -531,6 +609,30 @@ const Interview = (() => {
     }, 0);
 
     return div;
+  }
+
+  function _normalizeAdaptiveReport(report) {
+    if (!report || report.status === "error") return report;
+    const breakdown = report.breakdown || [];
+    const strengths = report.key_strengths || [];
+    const gaps = report.actionable_gaps || [];
+    const score = Number(report.overall_score) || 0;
+    const config = _getConfig();
+    return {
+      role: report.role || config.role,
+      company: report.company || config.company || "Interview practice",
+      interview_mode: "adaptive",
+      avg_score: score,
+      total_questions: report.total_questions_answered || 0,
+      strong_count: breakdown.filter(question => question.score >= 8).length,
+      weak_count: breakdown.filter(question => question.score < 6).length,
+      overall_feedback: [
+        report.recommendation,
+        strengths.length ? `What went well: ${strengths.join(" ")}` : "",
+      ].filter(Boolean).join(" "),
+      improvement_areas: gaps,
+      breakdown,
+    };
   }
 
   // ── Utility DOM builders ───────────────────────────────────
@@ -566,7 +668,13 @@ const Interview = (() => {
     const answeredCount = Math.max(0, _currentQNum - 1);
     const pct = _totalQ > 0 ? (answeredCount / _totalQ) * 100 : 0;
     if (fill)  { fill.style.width = pct + "%"; }
-    if (label) { label.textContent = `Q${_currentQNum} / ${_totalQ}`; }
+    const progress = document.getElementById("interview-progress");
+    if (progress) progress.classList.toggle("ip-adaptive", _interviewMode === "adaptive");
+    if (label) {
+      label.textContent = _interviewMode === "adaptive"
+        ? `Question ${_currentQNum} · Adaptive`
+        : `Q${_currentQNum} / ${_totalQ}`;
+    }
     if (scoreEl && _scores.length > 0) {
       const avg = (_scores.reduce((a, b) => a + b, 0) / _scores.length).toFixed(1);
       scoreEl.textContent = `Avg: ${avg}/10`;
@@ -577,21 +685,22 @@ const Interview = (() => {
     const fill  = document.getElementById("ip-fill");
     const label = document.getElementById("ip-label");
     if (fill)  { fill.style.width = "100%"; fill.classList.add("ip-complete"); }
-    if (label) { label.textContent = "✅ Complete"; }
+    if (label) { label.textContent = "Complete"; }
   }
 
   // ── Reset ──────────────────────────────────────────────────
   function resetAndRestart() {
-    _stopSpeechRecognition();
-    window.speechSynthesis.cancel();
     _isActive    = false;
     _currentQNum = 0;
     _totalQ      = 0;
+    _currentQuestionId = "";
     _scores      = [];
-    _exitFullscreen();
+    stopVoice();
     _clearResumeFile();
     const fileInput = document.getElementById("ic-resume-file");
     if (fileInput) fileInput.value = "";
+    const answerInput = document.getElementById("iw-answer-input");
+    if (answerInput) answerInput.value = "";
 
     const bar  = document.getElementById("interview-config-bar");
     const prog = document.getElementById("interview-progress");
@@ -608,7 +717,11 @@ const Interview = (() => {
     if (consoleOut) consoleOut.textContent = "No code executed yet.";
 
     const chatId = Store.currentId;
-    Api.resetInterview(chatId).catch(() => {});
+    const resetRequest = _interviewMode === "adaptive"
+      ? Api.resetAdaptiveInterview(chatId)
+      : Api.resetInterview(chatId);
+    resetRequest.catch(err => UI.showToast(`Could not reset the saved interview: ${err.message}`, "error"));
+    _interviewMode = "legacy";
     Store.clearMessages(chatId);
     _renderInterviewMessages([]);
   }
@@ -698,80 +811,11 @@ const Interview = (() => {
       };
     }
 
-    // Add paste blocker on mock interview answer textarea
-    const iwAnswerEl = document.getElementById("iw-answer-input");
-    if (iwAnswerEl) {
-      iwAnswerEl.addEventListener("paste", e => {
-        e.preventDefault();
-        UI.showToast("Paste is disabled in Interview Assistant to ensure genuine learning.", "warning");
-      });
-    }
-
-    // Fullscreen event listeners
-    document.addEventListener("fullscreenchange", _updateFullscreenOverlay);
-    document.addEventListener("webkitfullscreenchange", _updateFullscreenOverlay);
-    document.addEventListener("mozfullscreenchange", _updateFullscreenOverlay);
-    document.addEventListener("MSFullscreenChange", _updateFullscreenOverlay);
-
-    const fsResumeBtn = document.getElementById("fs-resume-btn");
-    if (fsResumeBtn) {
-      fsResumeBtn.onclick = () => {
-        _enterFullscreen();
-      };
-    }
-  }
-
-  function _enterFullscreen() {
-    _isFullscreenRequired = true;
-    const docEl = document.documentElement;
-    if (docEl.requestFullscreen) {
-      docEl.requestFullscreen().catch(() => {});
-    } else if (docEl.webkitRequestFullscreen) {
-      docEl.webkitRequestFullscreen().catch(() => {});
-    } else if (docEl.mozRequestFullScreen) {
-      docEl.mozRequestFullScreen().catch(() => {});
-    } else if (docEl.msRequestFullscreen) {
-      docEl.msRequestFullscreen().catch(() => {});
-    }
-    _updateFullscreenOverlay();
-  }
-
-  function _exitFullscreen() {
-    _isFullscreenRequired = false;
-    if (document.exitFullscreen) {
-      document.exitFullscreen().catch(() => {});
-    } else if (document.webkitExitFullscreen) {
-      document.webkitExitFullscreen().catch(() => {});
-    } else if (document.mozCancelFullScreen) {
-      document.mozCancelFullScreen().catch(() => {});
-    } else if (document.msExitFullscreen) {
-      document.msExitFullscreen().catch(() => {});
-    }
-    _updateFullscreenOverlay();
-  }
-
-  function _updateFullscreenOverlay() {
-    const isFS = document.fullscreenElement || 
-                 document.webkitFullscreenElement || 
-                 document.mozFullScreenElement || 
-                 document.msFullscreenElement;
-                 
-    const overlay = document.getElementById("fullscreen-lock-overlay");
-    if (!overlay) return;
-    
-    if (_isFullscreenRequired && !isFS) {
-      _stopSpeechRecognition();
-      window.speechSynthesis.cancel();
-      overlay.style.display = "flex";
-      document.getElementById("fs-resume-btn")?.focus();
-    } else {
-      overlay.style.display = "none";
-    }
   }
 
   // ── Speech Synthesis & Recognition ─────────────────────────
   function _speakText(text) {
-    if (_voiceMuted) return;
+    if (_voiceMuted || !window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") return;
     window.speechSynthesis.cancel();
     
     const cleaned = text
@@ -797,44 +841,43 @@ const Interview = (() => {
     if (!SpeechRecognition) return;
     
     _recognition = new SpeechRecognition();
-    _recognition.continuous = false;
+    _recognition.continuous = true;
     _recognition.interimResults = true;
     _recognition.lang = "en-US";
 
     _recognition.onstart = () => {
       _isListening = true;
+      _speechBaseText = document.getElementById("iw-answer-input")?.value.trim() || "";
+      _speechTranscript = "";
+      _hasSpeechTranscript = false;
       const micBtn = document.getElementById("iw-mic-btn");
       if (micBtn) {
         micBtn.classList.add("listening");
-        micBtn.textContent = "🛑";
+        micBtn.textContent = "Stop";
       }
       const statusBar = document.getElementById("iw-mic-status");
       if (statusBar) statusBar.style.display = "flex";
     };
 
     _recognition.onresult = event => {
-      let interimTranscript = "";
-      let finalTranscript = "";
-
-      for (let i = event.resultIndex; i < event.results.length; ++i) {
-        if (event.results[i].isFinal) {
-          finalTranscript += event.results[i][0].transcript;
-        } else {
-          interimTranscript += event.results[i][0].transcript;
-        }
+      const finalParts = [];
+      const transcriptParts = [];
+      for (let i = 0; i < event.results.length; ++i) {
+        const transcript = event.results[i][0].transcript;
+        transcriptParts.push(transcript);
+        if (event.results[i].isFinal) finalParts.push(transcript);
       }
-
+      _speechTranscript = transcriptParts.join(" ").trim();
+      if (finalParts.length) _hasSpeechTranscript = true;
       const answerEl = document.getElementById("iw-answer-input");
-      if (answerEl) {
-        const currentVal = answerEl.value;
-        if (finalTranscript) {
-          answerEl.value = (currentVal + " " + finalTranscript).trim();
-        }
+      if (answerEl && _speechTranscript) {
+        answerEl.value = [_speechBaseText, _speechTranscript].filter(Boolean).join(" ");
       }
     };
 
     _recognition.onerror = event => {
       console.error("Speech recognition error:", event.error);
+      _hasSpeechTranscript = false;
       if (event.error === "not-allowed") {
         UI.showToast("Microphone access denied. Please grant permission in browser settings.", "error");
       }
@@ -846,10 +889,13 @@ const Interview = (() => {
       const micBtn = document.getElementById("iw-mic-btn");
       if (micBtn) {
         micBtn.classList.remove("listening");
-        micBtn.textContent = "🎙️";
+        micBtn.textContent = "Speak";
       }
       const statusBar = document.getElementById("iw-mic-status");
       if (statusBar) statusBar.style.display = "none";
+      const shouldSubmit = _hasSpeechTranscript && _speechTranscript.trim();
+      _hasSpeechTranscript = false;
+      if (shouldSubmit && _isActive) send();
     };
   }
 
@@ -865,7 +911,7 @@ const Interview = (() => {
     if (_isListening) {
       _stopSpeechRecognition();
     } else {
-      window.speechSynthesis.cancel();
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
       try {
         _recognition.start();
       } catch (e) {
@@ -881,8 +927,10 @@ const Interview = (() => {
   }
 
   function stopVoice() {
+    _hasSpeechTranscript = false;
     _stopSpeechRecognition();
-    window.speechSynthesis.cancel();
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    _stopCameraPreview();
   }
 
   function initVoiceToggle() {
@@ -892,23 +940,23 @@ const Interview = (() => {
     const saved = localStorage.getItem("user_interview_voice_muted");
     if (saved === "true") {
       _voiceMuted = true;
-      btn.textContent = "🔇 Voice: Off";
+      btn.textContent = "Voice off";
       btn.classList.add("muted");
     } else {
       _voiceMuted = false;
-      btn.textContent = "🔊 Voice: On";
+      btn.textContent = "Voice on";
       btn.classList.remove("muted");
     }
     
     btn.onclick = () => {
       _voiceMuted = !_voiceMuted;
       if (_voiceMuted) {
-        btn.textContent = "🔇 Voice: Off";
+        btn.textContent = "Voice off";
         btn.classList.add("muted");
         localStorage.setItem("user_interview_voice_muted", "true");
-        window.speechSynthesis.cancel();
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
       } else {
-        btn.textContent = "🔊 Voice: On";
+        btn.textContent = "Voice on";
         btn.classList.remove("muted");
         localStorage.setItem("user_interview_voice_muted", "false");
         const wrap = document.getElementById("messages-wrap");
@@ -929,5 +977,69 @@ const Interview = (() => {
     }
   }
 
-  return { start, send, renderMessages, resetAndRestart, initUploadZone, initIDE, initVoiceToggle, initMicButton, stopVoice };
+  function initCameraButton() {
+    const button = document.getElementById("iw-camera-toggle");
+    if (button) button.onclick = _toggleCameraPreview;
+    window.addEventListener("pagehide", stopVoice);
+  }
+
+  async function _toggleCameraPreview() {
+    if (_cameraStream) {
+      _stopCameraPreview();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      UI.showToast("Camera preview is not supported in this browser.", "warning");
+      return;
+    }
+    try {
+      _cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      const video = document.getElementById("iw-camera-video");
+      const preview = document.getElementById("iw-camera-preview");
+      const button = document.getElementById("iw-camera-toggle");
+      if (video) {
+        video.srcObject = _cameraStream;
+        await video.play();
+      }
+      if (preview) preview.style.display = "block";
+      if (button) {
+        button.textContent = "Turn camera off";
+        button.setAttribute("aria-pressed", "true");
+      }
+    } catch (error) {
+      _stopCameraPreview();
+      UI.showToast(error.name === "NotAllowedError"
+        ? "Camera access was denied. You can continue without video."
+        : "Could not start camera preview. You can continue without video.", "warning");
+    }
+  }
+
+  function _stopCameraPreview() {
+    if (_cameraStream) {
+      _cameraStream.getTracks().forEach(track => track.stop());
+      _cameraStream = null;
+    }
+    const video = document.getElementById("iw-camera-video");
+    const preview = document.getElementById("iw-camera-preview");
+    const button = document.getElementById("iw-camera-toggle");
+    if (video) video.srcObject = null;
+    if (preview) preview.style.display = "none";
+    if (button) {
+      button.textContent = "Camera preview";
+      button.setAttribute("aria-pressed", "false");
+    }
+  }
+
+  return {
+    start,
+    send,
+    renderMessages,
+    resetAndRestart,
+    initUploadZone,
+    initIDE,
+    initVoiceToggle,
+    initMicButton,
+    initCameraButton,
+    stopVoice,
+  };
 })();

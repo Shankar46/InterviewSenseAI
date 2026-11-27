@@ -5,6 +5,7 @@ const Auth = (() => {
   let isLoginMode = true;
   let token = null;
   let username = null;
+  let displayName = null;
 
   // ── DOM selectors ──────────────────────────────────────────
   const screen = document.getElementById("auth-screen");
@@ -14,7 +15,12 @@ const Auth = (() => {
   const submitBtn = document.getElementById("auth-submit-btn");
   const toggleMsg = document.getElementById("auth-toggle-msg");
   const toggleBtn = document.getElementById("auth-toggle-btn");
-  const usernameInput = document.getElementById("auth-username");
+  const identifierInput = document.getElementById("auth-identifier");
+  const identifierLabel = document.getElementById("auth-identifier-label");
+  const fullNameGroup = document.getElementById("auth-name-group");
+  const fullNameInput = document.getElementById("auth-full-name");
+  const phoneGroup = document.getElementById("auth-phone-group");
+  const phoneInput = document.getElementById("auth-phone");
   const passwordInput = document.getElementById("auth-password");
 
   const gateway = document.getElementById("gateway");
@@ -33,6 +39,14 @@ const Auth = (() => {
 
   // ── Authentication Checks ──────────────────────────────────
   async function checkAuth() {
+    if (CONFIG.MOCK_MODE) {
+      username = "demo_student";
+      displayName = "Demo Student";
+      updateUserBadges(displayName);
+      hideScreen();
+      return true;
+    }
+
     const localToken = getToken();
     const localUser = getUsername();
 
@@ -54,8 +68,9 @@ const Auth = (() => {
       if (res.ok) {
         const data = await res.json();
         username = data.username;
+        displayName = data.full_name || username;
         localStorage.setItem("isai_auth_username", username);
-        updateUserBadges(username);
+        updateUserBadges(displayName);
         hideScreen();
         return true;
       } else {
@@ -79,57 +94,86 @@ const Auth = (() => {
 
   // ── Screen Visibility ──────────────────────────────────────
   function showScreen() {
+    document.documentElement.classList.add("landing-mode");
+    document.body.classList.add("landing-mode");
     if (screen) screen.classList.remove("hidden");
     if (gateway) gateway.classList.add("gw-hidden");
     if (appEl) appEl.classList.remove("active");
-    if (usernameInput) usernameInput.value = "";
+    if (identifierInput) identifierInput.value = "";
+    if (fullNameInput) fullNameInput.value = "";
+    if (phoneInput) phoneInput.value = "";
     if (passwordInput) passwordInput.value = "";
   }
 
   function hideScreen() {
+    document.documentElement.classList.remove("landing-mode");
+    document.body.classList.remove("landing-mode");
     if (screen) screen.classList.add("hidden");
     if (gateway) gateway.classList.remove("gw-hidden");
   }
 
   // ── Mode Switch ────────────────────────────────────────────
-  function toggleMode() {
-    isLoginMode = !isLoginMode;
+  function setMode(loginMode) {
+    isLoginMode = loginMode;
     // Tell the browser which kind of password this is, so its password manager can
     // offer to GENERATE a strong one when signing up and to FILL one when signing in.
     passwordInput.setAttribute("autocomplete", isLoginMode ? "current-password" : "new-password");
     passwordInput.placeholder = isLoginMode ? "Enter your password" : "At least 8 characters";
+    identifierInput.type = isLoginMode ? "text" : "email";
+    identifierInput.name = isLoginMode ? "identifier" : "email";
+    identifierInput.autocomplete = isLoginMode ? "username" : "email";
+    identifierInput.placeholder = isLoginMode ? "Email address or username" : "you@example.com";
+    identifierLabel.textContent = isLoginMode ? "Email or username" : "Email address";
+    fullNameGroup.hidden = isLoginMode;
+    phoneGroup.hidden = isLoginMode;
+    fullNameInput.required = !isLoginMode;
     if (isLoginMode) {
       cardTitle.textContent = "Welcome Back";
-      cardSub.textContent = "Please sign in to access your intelligence suite.";
+      cardSub.textContent = "Sign in to pick up where you left off.";
       submitBtn.querySelector("span").textContent = "Sign In";
-      toggleMsg.textContent = "Don't have an account?";
-      toggleBtn.textContent = "Sign Up";
+      toggleMsg.textContent = "New to InterviewSense?";
+      toggleBtn.textContent = "Create an account";
     } else {
-      cardTitle.textContent = "Create Account";
-      cardSub.textContent = "Join InterviewSense AI and start your learning journey.";
+      cardTitle.textContent = "Create your account";
+      cardSub.textContent = "Start building your learning path today.";
       submitBtn.querySelector("span").textContent = "Sign Up";
       toggleMsg.textContent = "Already have an account?";
       toggleBtn.textContent = "Sign In";
     }
   }
 
+  function toggleMode() {
+    setMode(!isLoginMode);
+  }
+
   // ── Submit Handling ────────────────────────────────────────
   async function handleSubmit(e) {
     e.preventDefault();
 
-    const uVal = usernameInput.value.trim();
-    const pVal = passwordInput.value;       // exactly as typed: never trimmed (spaces are part of a password)
+    if (CONFIG.MOCK_MODE) {
+      UI.showToast("Sign-in is unavailable in local demo mode.", "info");
+      return;
+    }
 
-    if (!uVal || !pVal) {
-      UI.showToast("All fields are required.", "warning");
+    const identifier = identifierInput.value.trim();
+    const pVal = passwordInput.value;       // exactly as typed: never trimmed (spaces are part of a password)
+    const fullName = fullNameInput.value.trim();
+    const phone = phoneInput.value.trim();
+
+    if (!identifier || !pVal || (!isLoginMode && !fullName)) {
+      UI.showToast(isLoginMode ? "Email or username and password are required." : "Full name, email, and password are required.", "warning");
       return;
     }
 
     // Quick format checks apply to NEW accounts only. Signing in must accept whatever the
     // account was created with; the server is the real judge of both.
     if (!isLoginMode) {
-      if (uVal.length < 3) {
-        UI.showToast("Username must be at least 3 characters.", "warning");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier)) {
+        UI.showToast("Enter a valid email address.", "warning");
+        return;
+      }
+      if (fullName.length < 2 || fullName.length > 100) {
+        UI.showToast("Enter a full name between 2 and 100 characters.", "warning");
         return;
       }
       if (pVal.length < 8) {
@@ -142,7 +186,13 @@ const Auth = (() => {
     submitBtn.querySelector("span").textContent = isLoginMode ? "Signing In..." : "Signing Up...";
 
     const formBody = new FormData();
-    formBody.append("username", uVal);
+    if (isLoginMode) {
+      formBody.append("identifier", identifier);
+    } else {
+      formBody.append("full_name", fullName);
+      formBody.append("email", identifier);
+      if (phone) formBody.append("phone", phone);
+    }
     formBody.append("password", pVal);
 
     try {
@@ -160,13 +210,14 @@ const Auth = (() => {
         const wasSignUp = !isLoginMode;
         token = data.token;
         username = data.username;
+        displayName = data.full_name || username;
         localStorage.setItem("isai_auth_token", token);
         localStorage.setItem("isai_auth_username", username);
         Store.rehydrate();
 
-        updateUserBadges(username);
+        updateUserBadges(displayName);
         hideScreen();
-        UI.showToast(wasSignUp ? `Account created. Welcome, ${username}!` : `Welcome back, ${username}!`, "success");
+        UI.showToast(wasSignUp ? `Account created. Welcome, ${displayName}!` : `Welcome back, ${displayName}!`, "success");
         if (wasSignUp) toggleMode();          // next visit to this screen starts in sign-in mode
       } else {
         UI.showToast(data.message || "Authentication failed.", "warning");
@@ -190,19 +241,23 @@ const Auth = (() => {
 
   // ── Logout cleaner ─────────────────────────────────────────
   function logoutCleanly(sendRequest = true) {
-    const curToken = getToken();
+    if (typeof Interview !== "undefined") Interview.stopVoice();
+    const curToken = CONFIG.MOCK_MODE ? null : getToken();
 
     // Clear local token state
     token = null;
     username = null;
-    localStorage.removeItem("isai_auth_token");
-    localStorage.removeItem("isai_auth_username");
+    displayName = null;
+    if (!CONFIG.MOCK_MODE) {
+      localStorage.removeItem("isai_auth_token");
+      localStorage.removeItem("isai_auth_username");
+    }
 
     // CRITICAL: Wipe chat histories from localStorage to prevent session spillover
     Store.clearAll();
 
     // Call server to invalidate session
-    if (sendRequest && curToken) {
+    if (sendRequest && curToken && !CONFIG.MOCK_MODE) {
       fetch(CONFIG.BACKEND_URL + "/api/auth/logout", {
         method: "POST",
         headers: {
@@ -214,13 +269,21 @@ const Auth = (() => {
     // Reset UI Badges and transition back to Auth screen
     updateUserBadges("");
     showScreen();
-    UI.showToast("Logged out successfully.", "info");
+    if (sendRequest) UI.showToast("Logged out successfully.", "info");
   }
 
   // ── Event binding ──────────────────────────────────────────
   function init() {
     if (form) form.addEventListener("submit", handleSubmit);
     if (toggleBtn) toggleBtn.addEventListener("click", toggleMode);
+    document.querySelectorAll("[data-auth-mode]").forEach(button => {
+      button.addEventListener("click", () => {
+        setMode(button.dataset.authMode === "login");
+        if (button.hasAttribute("data-auth-scroll") && form && form.scrollIntoView) {
+          form.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      });
+    });
 
     // Logout actions
     const logoutBtn = document.getElementById("logout-btn");

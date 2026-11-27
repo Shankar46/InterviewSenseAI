@@ -62,5 +62,8 @@ def test_default_fence_label_matches_what_the_prompt_tells_the_model():
     prompt = get_prompt(task="notes", topic="t", file_text="some uploaded text")
     assert "<<<DOCUMENT_CONTENT_START>>>\nsome uploaded text" in prompt
     assert "<<<USER_TOPIC_START>>>" in prompt
-    for marker in ("<<<DOCUMENT_CONTENT_START>>>", "<<<USER_TOPIC_START>>>"):
+    for marker in (
+        "<<<DOCUMENT_CONTENT_START>>>",
+        "<<<USER_TOPIC_START>>>",
+    ):
         assert marker in prompt.split("══════")[0], "the notice must name every fence it relies on"

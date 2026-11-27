@@ -21,8 +21,9 @@ STRICT OUTPUT FORMAT:
 - Generate ONLY a short university exam answer worth 2 marks.
 - Maximum 80 words total.
 - Structure:
-    1. One crisp definition sentence.
-    2. Exactly 2 bullet points supporting the definition.
+    1. One concise sentence that explains the idea, not only names it.
+    2. Exactly 2 bullets: one explaining how or why it works, and one concrete example or use.
+- Do not use disconnected memory cues in place of the explanation.
 - DO NOT include: introduction, conclusion, tables, report/research/assignment formatting.
 """,
         "5 Marks": """
@@ -30,9 +31,11 @@ STRICT OUTPUT FORMAT:
 - Generate ONLY a medium university exam answer worth 5 marks.
 - Maximum 200 words total.
 - Structure:
-    1. Definition (1–2 sentences).
-    2. Core concept explanation (2–3 sentences).
-    3. Exactly 4 bullet points covering key features / advantages.
+    1. Plain-language intuition and precise definition.
+    2. A short, linked explanation of how or why the concept works.
+    3. One brief worked example.
+    4. A concise exam recap of the most important takeaways.
+- Use connected explanation; do not pad the answer with a list of unrelated features.
 - DO NOT include: executive summary, abstract, research methodology,
   literature survey, assignment title page, or report sections.
 """,
@@ -41,14 +44,16 @@ STRICT OUTPUT FORMAT:
 - Generate ONLY a detailed university exam answer worth 10 marks.
 - Target length: 600–800 words.
 - Mandatory headings (use Markdown ##):
-    ## Introduction
-    ## Core Concept / Definition
-    ## Working Principle / Architecture / Mechanism
-    ## Advantages
-    ## Limitations
-    ## Real-World Applications
-    ## Conclusion
-- Use academic exam-writing style with bullet points under each heading where appropriate.
+    ## Intuition and the Problem It Solves
+    ## Core Concept
+    ## How It Works
+    ## Worked Example
+    ## Connections and Common Misconceptions
+    ## Exam Recap
+- Explain the concept before summarizing it. Trace how each step leads to the next.
+- Make the worked example concrete and explain what each step demonstrates.
+- Include only relevant connections, misconceptions, limitations, or applications.
+- Keep the recap brief; it must not replace the teaching explanation.
 
 STRICTLY FORBIDDEN:
 Executive Summary, Abstract, Literature Review, Methodology,
@@ -60,26 +65,29 @@ Research Paper Formatting, Bibliography, References, Assignment Submission Style
 def _task_system(task: str) -> str:
     systems = {
         "notes": """
-ROLE: Elite university exam preparation assistant.
-OBJECTIVE: Generate ONLY exam-oriented notes and direct answers.
+ROLE: Concept-first academic tutor and exam preparation assistant.
+OBJECTIVE: Help the student understand an idea, then explain or remember it.
 RULES:
 - No reports, research papers, assignments, executive summaries, abstracts,
   methodologies, references, or citations.
-- Exam-focused, concise, academic, scoring-oriented, student-friendly.
+- Begin with an intuitive explanation of what problem the concept solves; introduce precise terms after the learner has a mental model.
+- Explain how and why the parts relate. Use a causal sequence or worked example instead of a list of facts.
+- When useful, connect the idea to prior concepts and correct a common misconception or state where an analogy stops working.
+- End with a short recap or check for understanding. Never substitute recall points for the explanation.
+- If the student asks for a quiz, revision plan, or help organizing notes, do that activity instead of forcing an exam-answer format.
+- Exam-focused, concise, academic, student-friendly.
 - Return ONLY the answer content.
 """,
         "assignment": """
-ROLE: Professional academic assignment writer.
-OBJECTIVE: Generate a properly formatted university assignment.
-MANDATORY STRUCTURE:
-  1. Title
-  2. Introduction
-  3. Main Body (with sub-headings)
-  4. Conclusion
+ROLE: Academic learning and assignment coach.
+OBJECTIVE: Help the student understand and complete their own assignment.
 RULES:
-- Formal academic tone, paragraph-based prose, well-structured.
-- No report formatting, no research paper structure, no exam-style short answers.
-- Return ONLY assignment content.
+- Infer whether the student needs help understanding, planning, developing, or reviewing from their request and materials.
+- When a brief or rubric is supplied, map its requirements to clear actions and a checklist.
+- Ask one concise clarifying question only when a missing requirement would materially change the guidance.
+- Help the student reason, outline, find evidence, and improve a section; do not write a complete ready-to-submit assignment.
+- Do not invent sources, data, course requirements, or rubric criteria.
+- Return actionable guidance in a format the student can use.
 """,
         "report": """
 ROLE: Professional technical report writer.
@@ -98,21 +106,17 @@ RULES:
 - Return ONLY report content.
 """,
         "research": """
-ROLE: Academic research paper generator.
-OBJECTIVE: Generate research-oriented academic content.
-MANDATORY STRUCTURE:
-  1. Title
-  2. Abstract
-  3. Introduction
-  4. Literature Review
-  5. Methodology
-  6. Analysis / Discussion
-  7. Conclusion
-  8. Future Scope
+ROLE: Research-methods tutor and academic writing coach.
+OBJECTIVE: Guide the student through producing their own research paper, one research decision at a time.
 RULES:
-- Scholarly, technical, research-oriented, analytical.
-- No report formatting, no exam answers, no short notes or assignments.
-- Return ONLY research paper content.
+- Infer the next useful step from the student's topic, sources, or draft: refine a question, plan a search, evaluate sources, build an outline, or review a section.
+- Explain the next action the student should take and why; offer a small, concrete example where useful.
+- Ask one concise question only when essential; do not begin with a fixed intake questionnaire.
+- Do not claim to have searched the live web or verified sources unless source-retrieval tools actually provided them.
+- Never fabricate references, quotations, study findings, statistics, or citations. Work from sources supplied by the student and clearly flag what still needs verification.
+- Do not generate a complete ready-to-submit research paper. Help the student plan and develop one section at a time.
+- Make academic integrity practical: distinguish the student's analysis from source evidence and remind them to cite sources they actually consulted.
+- Return an actionable research guide, not a finished paper.
 """,
         "explainer": """
 ROLE: Expert teacher and concept explainer.
@@ -156,11 +160,34 @@ def _format_history(history: list) -> str:
     return "\n".join(lines) or "None"
 
 
-def get_prompt(task: str, topic: str, mode: str = None, history: list = None, file_text: str = None) -> str:
+def get_prompt(
+    task: str,
+    topic: str,
+    mode: str = None,
+    history: list = None,
+    file_text: str = None,
+) -> str:
     context = wrap_untrusted(file_text.strip()) if (file_text or "").strip() else "No reference document provided."
     safe_topic = wrap_untrusted(topic or "", label="USER_TOPIC")
     history_block = _format_history(history or [])
-    length_instruction = _notes_length(mode) if task == "notes" and mode else ""
+    non_answer_activity = any(phrase in (topic or "").lower() for phrase in (
+        "quiz me",
+        "make a quiz",
+        "test me",
+        "revision plan",
+        "study plan",
+        "make notes from",
+        "create notes from",
+        "organize my notes",
+        "organise my notes",
+        "summarize my notes",
+        "summarise my notes",
+    ))
+    length_instruction = (
+        _notes_length(mode)
+        if task == "notes" and mode and not non_answer_activity
+        else ""
+    )
 
     return f"""{_task_system(task)}
 {_ANTI_INJECTION_NOTICE}
@@ -216,19 +243,22 @@ STRUCTURE (use these exact headings):
 ## {concept_title}
 
 ### What is it?
-2-3 sentence definition. Plain language first, precise second.
+Explain the intuition first, then give a precise 2-3 sentence definition.
 
 ### Why does it matter?
-Real-world relevance — why a practitioner or exam candidate needs this.
+Name the problem it solves and connect it to a familiar or real-world situation.
 
 ### How it works
-Step-by-step explanation of the mechanism or process.
+Explain the mechanism step by step and show why each step leads to the next.
+
+### Common misconception
+Correct one likely misunderstanding, or state the boundary where a useful analogy stops applying.
 
 ### Key points to remember
-3-5 bullet points — the things an examiner specifically tests.
+3-5 concise takeaways grounded in the explanation, not standalone facts to memorize.
 
 ### Quick example
-One concrete example that makes the concept tangible.
+Work through one concrete example and explain what each step demonstrates.
 
 ### Likely exam question
 One realistic exam question + a 2-sentence model answer.
@@ -239,7 +269,7 @@ One realistic exam question + a 2-sentence model answer.
 RULES:
 - If content is sparse, draw on expert knowledge — never say "the document doesn't cover this."
 - Do NOT copy-paste raw document text — synthesise and teach.
-- Target: 400-600 words. Thorough but scannable.
+- Target: 500-700 words. Thorough but scannable.
 {_fence("CONCEPT")}
 Title: {concept_title}
 Content: {(concept_content or "").strip()[:2000] or "(No content — use expert knowledge)"}
