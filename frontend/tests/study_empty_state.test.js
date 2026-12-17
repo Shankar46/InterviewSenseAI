@@ -11,7 +11,7 @@ const dom = new JSDOM(`<body><div id="messages-wrap"></div><textarea id="user-in
 });
 const w = dom.window;
 w.eval(fs.readFileSync(path.join(root, "vendor/marked-9.1.6.min.js"), "utf8"));
-w.eval(fs.readFileSync(path.join(root, "vendor/dompurify-3.4.17.min.js"), "utf8"));
+w.eval(fs.readFileSync(path.join(root, "vendor/dompurify-3.5.1.min.js"), "utf8"));
 w.eval(fs.readFileSync(path.join(root, "scripts/ui.js"), "utf8") + "\nwindow.UI = UI;");
 let failed = 0;
 const check = (name, ok, detail = "") => {
