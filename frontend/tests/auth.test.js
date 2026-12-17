@@ -65,6 +65,10 @@ function makeEnv(respond) {
 }
 
 (async () => {
+  const page = new JSDOM(fs.readFileSync(path.join(__dirname, "../index.html"), "utf8")).window.document;
+  check("public landing layout is active in the initial HTML before JavaScript starts",
+    page.documentElement.classList.contains("landing-mode") && page.body.classList.contains("landing-mode"));
+
   let e = makeEnv(() => ({ status: 401, json: {} }));
   await e.w.Auth.checkAuth();
   check("first visit shows the landing page without a logout toast",
