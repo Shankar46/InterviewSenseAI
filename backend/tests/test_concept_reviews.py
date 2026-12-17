@@ -100,5 +100,10 @@ def test_recall_review_rejects_invalid_and_cross_account_attempts(client, make_u
         json={"answer_text": "short", "recall_rating": "maybe"},
     )
     assert invalid.status_code == 422
-    assert client.get("/api/v1/learning/concepts/{}/reviews".format(concept_id), headers=other_headers).status_code == 404
+    denied = client.post(
+        f"/api/v1/learning/concepts/{concept_id}/reviews",
+        headers=other_headers,
+        json={"answer_text": "A valid-length answer that belongs only to the owner.", "recall_rating": "easy"},
+    )
+    assert denied.status_code == 404
     assert client.get("/api/v1/learning/reviews/due", headers=other_headers).get_json()["reviews"] == []
