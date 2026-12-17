@@ -31,6 +31,7 @@ from backend.db import (
     invalidate_user_session,
     cleanup_expired_sessions,
     delete_user_account,
+    get_connection,
     list_user_sessions,
     login_clear_failures,
     login_locked_for,
@@ -88,7 +89,7 @@ _origins = [
     o.strip()
     for o in os.getenv(
         "CORS_ORIGINS",
-        "http://127.0.0.1:5500,http://localhost:5500,http://127.0.0.1:5000,http://localhost:5000,http://127.0.0.1:8000,http://localhost:8000,null",
+        "http://127.0.0.1:5500,http://localhost:5500,http://127.0.0.1:5000,http://localhost:5000,http://127.0.0.1:8000,http://localhost:8000",
     ).split(",")
     if o.strip()
 ]
@@ -98,8 +99,26 @@ CORS(
     expose_headers=["X-Shared-Key-Mode", "X-Shared-Key-Remaining", "X-Shared-Key-Limit"],
 )
 
+
+@app.after_request
+def add_browser_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()")
+    if request.path.startswith("/api/") or request.path == "/generate":
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
 # ── DB init ──────────────────────────────────────────────────
 init_db()
+try:
+    from backend.repositories.visual_repository import fail_stale_visual_jobs
+    recovered_jobs = fail_stale_visual_jobs()
+    if recovered_jobs:
+        logger.warning("Marked %d stale visual generation job(s) failed after restart.", recovered_jobs)
+except Exception:
+    logger.exception("Visual job recovery check failed.")
 periodic_cleanup()  # rate-limiter housekeeping thread
 
 # Lazily purge expired sessions on a timer rather than on every login,
@@ -170,8 +189,11 @@ def _normalize_mode(raw: str) -> str:
     return {"2M": "2 Marks", "5M": "5 Marks", "10M": "10 Marks"}.get(raw, raw or "10 Marks")
 
 
-def _study_response(answer: str) -> dict:
-    return {"answer": answer, "progress": {}}
+def _study_response(answer: str, source_excerpt: str = "", lesson_ready: bool = True) -> dict:
+    response = {"answer": answer, "progress": {}, "lesson_ready": lesson_ready}
+    if source_excerpt:
+        response["source_excerpt"] = source_excerpt[:1200]
+    return response
 
 
 def _career_error(msg: str) -> tuple:
@@ -198,11 +220,13 @@ from backend.api.learning_routes import learning_bp
 from backend.api.visual_routes import visual_bp
 from backend.api.interview_routes import interview_v1_bp
 from backend.api.resource_routes import resource_bp
+from backend.api.profile_routes import profile_bp
 
 app.register_blueprint(learning_bp)
 app.register_blueprint(visual_bp)
 app.register_blueprint(interview_v1_bp)
 app.register_blueprint(resource_bp)
+app.register_blueprint(profile_bp)
 
 
 # ── Route handler ─────────────────────────────────────────────
@@ -252,7 +276,8 @@ def _handle_request(req) -> object:
             index_lines = "\n".join(f"{i+1}. {b['title']}" for i, b in enumerate(blocks))
             return jsonify(_study_response(
                 f"### Document Topics Extracted\n\n{index_lines}\n\n"
-                f"Type a topic number to get detailed notes on that section."
+                f"Type a topic number to get detailed notes on that section.",
+                source_excerpt=file_text[:1200], lesson_ready=False,
             ))
 
     # Numeric input = user picking a topic from the PDF index
@@ -274,7 +299,7 @@ def _handle_request(req) -> object:
                 file_text=block["content"][:1200],
                 api_key=api_key,
             )
-            return jsonify(_study_response(f"## {block['title']}\n\n{answer}"))
+            return jsonify(_study_response(f"## {block['title']}\n\n{answer}", source_excerpt=block["content"][:1200]))
 
     # General query
     answer = generate_notes(
@@ -285,7 +310,7 @@ def _handle_request(req) -> object:
         file_text=file_text[:1200] if file_text else "",
         api_key=api_key,
     )
-    return jsonify(_study_response(answer))
+    return jsonify(_study_response(answer, source_excerpt=file_text[:1200]))
 
 
 def _is_doc_wide_request(topic: str) -> bool:
@@ -617,7 +642,13 @@ def mark_read_endpoint():
 
 @app.route("/api/health", methods=["GET"])
 def health_endpoint():
-    return jsonify({"status": "ok", "service": "InterviewSense AI"})
+    try:
+        with get_connection() as conn:
+            conn.execute("SELECT 1").fetchone()
+    except Exception:
+        logger.exception("Readiness check failed: database is unavailable.")
+        return jsonify({"status": "unavailable", "service": "InterviewSense AI"}), 503
+    return jsonify({"status": "ok", "service": "InterviewSense AI", "database": "ok"})
 
 
 # ── Interview routes ─────────────────────────────────────────

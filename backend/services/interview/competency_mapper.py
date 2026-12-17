@@ -9,11 +9,19 @@ def build_competency_profile(
     resume_text: str,
     domain: str = "it",
     difficulty: str = "challenging",
+    round_type: str = "tech",
 ) -> List[Dict[str, Any]]:
     """
     Build a prioritized competency profile mapping required and claimed skills
     with relative importance and target depth.
     """
+    if round_type == "hr":
+        return [
+            {"skill": skill, "importance": weight, "source": ["behavioral_interview"],
+             "target_depth": "intermediate", "mastery_score": None}
+            for skill, weight in (("Behavioral Judgment", 1.0), ("Communication", 0.9), ("Ownership", 0.8))
+        ]
+
     extracted = extract_skills_from_context(role, job_description, resume_text, domain)
     jd_skills = set(extracted["jd_skills"])
     resume_skills = set(extracted["resume_skills"])

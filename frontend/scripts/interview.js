@@ -5,6 +5,7 @@
 const Interview = (() => {
   // ── Internal state ─────────────────────────────────────────
   let _isActive    = false;
+  let _isSubmitting = false;
   let _currentQNum = 0;
   let _totalQ      = 0;
   let _currentQuestionId = "";
@@ -12,12 +13,16 @@ const Interview = (() => {
   let _scores      = [];
   let _resumeFile  = null;   // File object from upload zone
   let _cameraStream = null;
+  let _faceLandmarker = null;
+  let _eyeAnalysisTimer = null;
+  let _eyeSamples = 0;
+  let _screenFacingSamples = 0;
+  let _lastFaceTimestamp = 0;
   let _voiceMuted = false;
   let _recognition = null;
   let _isListening = false;
   let _speechBaseText = "";
   let _speechTranscript = "";
-  let _hasSpeechTranscript = false;
 
   // ── Getters ───────────────────────────────────────────────
   function _getConfig() {
@@ -32,6 +37,7 @@ const Interview = (() => {
       resumeFile: _resumeFile,   // File object (may be null)
       domain:     document.getElementById("ic-domain")?.value || "it",
       roundType:  document.getElementById("ic-round")?.value || "tech",
+      difficulty: document.getElementById("ic-difficulty")?.value || "intermediate",
       weeklyCareerDay: weeklyCareerDay ? parseInt(weeklyCareerDay, 10) : 0,
     };
   }
@@ -103,6 +109,14 @@ const Interview = (() => {
       return;
     }
 
+    _isActive = true;
+    _isSubmitting = true;
+    _setInterviewStage(true);
+    const stageStatus = document.getElementById("iw-stage-status");
+    const stageQuestion = document.getElementById("iw-stage-question");
+    if (stageStatus) stageStatus.textContent = "Preparing your interview";
+    if (stageQuestion) stageQuestion.textContent = "Your interviewer is preparing the first question.";
+
     const userApiKey = localStorage.getItem("user_groq_api_key");
     if (CONFIG.MOCK_MODE) {
       UI.showToast("Demo mode uses sample questions and feedback; no AI request is sent.", "info");
@@ -143,11 +157,12 @@ const Interview = (() => {
           resumeFile: config.resumeFile,
           domain: config.domain,
           roundType: config.roundType,
-          difficulty: "challenging",
+          difficulty: config.difficulty,
         });
 
       Store.removeLoadingMessage(chatId);
       _isActive    = true;
+      _isSubmitting = false;
       _currentQNum = 1;
       _totalQ      = _interviewMode === "legacy" ? (data.total || 10) : 0;
       _scores      = [];
@@ -160,6 +175,8 @@ const Interview = (() => {
           skill: data.current_question.skill,
         };
       _currentQuestionId = question.question_id;
+      _eyeSamples = 0;
+      _screenFacingSamples = 0;
 
       // Collapse config bar, show progress
       _collapseConfig(config.role, config.company);
@@ -183,6 +200,9 @@ const Interview = (() => {
       _speakText(data.message + ". " + question.question);
 
     } catch (err) {
+      _isActive = false;
+      _isSubmitting = false;
+      _setInterviewStage(false);
       Store.removeLoadingMessage(chatId);
       Store.addMessage(chatId, "assistant", `Error: ${err.message}`);
       _renderInterviewMessages(Store.getMessages(chatId));
@@ -209,6 +229,9 @@ const Interview = (() => {
 
     const chatId  = Store.currentId;
     const sendBtn = document.getElementById("iw-send-btn");
+    _isSubmitting = true;
+    const micButton = document.getElementById("iw-mic-btn");
+    if (micButton) micButton.disabled = true;
     if (sendBtn) sendBtn.disabled = true;
 
     Store.addMessage(chatId, "user", answer);
@@ -268,6 +291,8 @@ const Interview = (() => {
           };
         _currentQNum = _interviewMode === "legacy" ? data.next_q_num : _currentQNum + 1;
         _currentQuestionId = nextQuestion.question_id;
+        const transcriptPreview = document.getElementById("iw-live-transcript");
+        if (transcriptPreview) transcriptPreview.textContent = "";
         Store.addMessage(chatId, "assistant", `__IQ__${JSON.stringify({
           ...nextQuestion,
           q_num:    _currentQNum,
@@ -289,16 +314,23 @@ const Interview = (() => {
         const report = _interviewMode === "legacy"
           ? rawReport
           : _normalizeAdaptiveReport(rawReport);
+        const cameraCoaching = _getCameraCoachingSummary();
+        if (cameraCoaching) report.camera_coaching = cameraCoaching;
         Store.addMessage(chatId, "assistant", `__IR__${JSON.stringify(report)}`);
         _isActive = false;
+        _setInterviewStage(false);
+        document.getElementById("app")?.classList.add("iw-results-mode");
         _showCompletionBadge();
         _stopCameraPreview();
+        loadHistory();
         _speakText("The interview practice is complete. Here is your performance report.");
       }
 
+      _isSubmitting = false;
       _renderInterviewMessages(Store.getMessages(chatId));
 
     } catch (err) {
+      _isSubmitting = false;
       Store.removeLoadingMessage(chatId);
       Store.addMessage(chatId, "assistant", `Error: ${err.message}`);
       _renderInterviewMessages(Store.getMessages(chatId));
@@ -306,7 +338,7 @@ const Interview = (() => {
       // Put the answer back so retrying is one click instead of retyping it.
       const box = document.getElementById("iw-answer-input");
       if (box && !box.value) box.value = answer;
-      UI.showToast("Could not grade your answer. It is still in the box. Press Send to try again.", "error");
+      UI.showToast("Could not process that answer. Tap Start speaking to try again.", "error");
     } finally {
       if (sendBtn) sendBtn.disabled = false;
     }
@@ -314,6 +346,8 @@ const Interview = (() => {
 
   // ── Render interview messages ──────────────────────────────
   function renderMessages(messages) {
+    _setInterviewStage(false);
+    document.getElementById("app")?.classList.remove("iw-results-mode");
     // Restore active state from stored messages on page refresh
     const feedbackMsgs = messages.filter(m => m.content?.startsWith("__IF__"));
     _scores = feedbackMsgs.map(m => {
@@ -332,6 +366,7 @@ const Interview = (() => {
         _interviewMode = d.interview_mode || "legacy";
         _currentQuestionId = d.question_id || "";
         _isActive    = true;
+        _setInterviewStage(true);
         _collapseConfig(
           document.getElementById("ic-role")?.value || "",
           document.getElementById("ic-company")?.value || ""
@@ -353,9 +388,12 @@ const Interview = (() => {
         } catch { /* ignore */ }
       }
       _isActive = false;
+      _setInterviewStage(false);
+      document.getElementById("app")?.classList.add("iw-results-mode");
       _showCompletionBadge();
       _setupIDE("none", "none");
       _stopCameraPreview();
+      loadHistory();
     }
 
     _renderInterviewMessages(messages);
@@ -366,12 +404,37 @@ const Interview = (() => {
     if (!wrap) return;
     wrap.innerHTML = "";
 
+    const activeQuestion = [...(messages || [])].reverse().find(m =>
+      m.content?.startsWith("__IQ__") && !m.content.includes('"type":"welcome"')
+    );
+    const hasReport = (messages || []).some(m => m.content?.startsWith("__IR__"));
+    const stageQuestion = document.getElementById("iw-stage-question");
+    const stageStatus = document.getElementById("iw-stage-status");
+    const micButton = document.getElementById("iw-mic-btn");
+    if (micButton) micButton.disabled = !_isActive || _isSubmitting;
+    if (stageStatus) stageStatus.textContent = _isActive
+      ? (_isSubmitting ? (activeQuestion ? "Reviewing your answer" : "Preparing your interview") : "Interview in progress")
+      : hasReport ? "Interview complete" : "Interviewer ready";
+    if (_isActive && _isSubmitting && !activeQuestion && stageQuestion) {
+      stageQuestion.textContent = "Your interviewer is preparing the first question.";
+    }
+    if (stageQuestion && activeQuestion) {
+      try {
+        const question = JSON.parse(activeQuestion.content.slice(6));
+        stageQuestion.textContent = question.question || question.text || "Your next question is ready.";
+      } catch {
+        stageQuestion.textContent = "Your next question is ready.";
+      }
+    }
+    if (hasReport && stageQuestion) stageQuestion.textContent = "Your interview is complete. Review your feedback and performance below.";
+
     if (!messages || messages.length === 0) {
       wrap.appendChild(_buildEmptyState());
       return;
     }
 
     messages.forEach((m, idx) => {
+      if (_isActive && m === activeQuestion) return;
       const el = _buildMessageEl(m, idx);
       if (el) wrap.appendChild(el);
     });
@@ -457,23 +520,26 @@ const Interview = (() => {
     };
     const t = types[data.q_type] || types.jd;
 
+    const questionNumber = Math.max(1, Math.floor(Number(data.q_num) || 1));
+    const questionTotal = Math.max(questionNumber, Math.min(100, Math.floor(Number(data.total) || questionNumber)));
     const div = document.createElement("div");
     div.className = "iw-question-wrap";
     div.innerHTML = `
       <div class="iw-q-meta">
         <span class="iq-badge ${t.cls}">${t.label}</span>
         ${data.skill ? `<span class="iq-skill">${_esc(data.skill)}</span>` : ""}
-        <span class="iq-counter">${_interviewMode === "adaptive" ? `Question ${data.q_num}` : `Question ${data.q_num} of ${data.total}`}</span>
+        <span class="iq-counter">${_interviewMode === "adaptive" ? `Question ${questionNumber}` : `Question ${questionNumber} of ${questionTotal}`}</span>
       </div>
       <div class="iw-q-card">
-        <div class="iw-q-num">Q${data.q_num}</div>
+        <div class="iw-q-num">Q${questionNumber}</div>
         <div class="iw-q-text">${_esc(data.question)}</div>
       </div>`;
     return div;
   }
 
   function _buildFeedbackCard(fb) {
-    const score = fb.score ?? 0;
+    const rawScore = Number(fb.score);
+    const score = Number.isFinite(rawScore) ? Math.max(0, Math.min(10, rawScore)) : 0;
     const sc    = score >= 8 ? "score-high" : score >= 6 ? "score-mid" : "score-low";
     const label = score >= 8 ? "Excellent" : score >= 6 ? "Good" : score >= 4 ? "Average" : "Needs Work";
 
@@ -513,18 +579,21 @@ const Interview = (() => {
       return d;
     }
 
-    const avg = report.avg_score ?? report.overall_score ?? 0;
+    const rawAverage = Number(report.avg_score ?? report.overall_score ?? 0);
+    const avg = Number.isFinite(rawAverage) ? Math.max(0, Math.min(10, rawAverage)) : 0;
     const sc  = avg >= 8 ? "score-high" : avg >= 6 ? "score-mid" : "score-low";
 
     const typeLabels  = { company: "Company Fit", jd: "Technical", resume: "Experience", career: "Daily Study" };
 
     let typeBars = "";
-    for (const [type, avg_t] of Object.entries(report.type_averages || {})) {
+    for (const [type, rawScore] of Object.entries(report.type_averages || {}).slice(0, 10)) {
+      const parsedScore = Number(rawScore);
+      const avg_t = Number.isFinite(parsedScore) ? Math.max(0, Math.min(10, parsedScore)) : 0;
       const pct = Math.round((avg_t / 10) * 100);
       const bsc = avg_t >= 8 ? "score-high" : avg_t >= 6 ? "score-mid" : "score-low";
       typeBars += `
         <div class="ir-type-row">
-          <span class="ir-type-label">${typeLabels[type] || type}</span>
+          <span class="ir-type-label">${_esc(typeLabels[type] || type)}</span>
           <div class="ir-type-bar-wrap">
             <div class="ir-type-bar"><div class="ir-type-fill ${bsc}" style="width:${pct}%"></div></div>
           </div>
@@ -533,20 +602,22 @@ const Interview = (() => {
     }
 
     let breakdown = "";
-    for (const q of (report.breakdown || [])) {
-      const qs  = q.score || 0;
+    for (const q of (Array.isArray(report.breakdown) ? report.breakdown : []).filter(item => item && typeof item === "object").slice(0, 30)) {
+      const rawQuestionScore = Number(q.score);
+      const qs  = Number.isFinite(rawQuestionScore) ? Math.max(0, Math.min(10, rawQuestionScore)) : 0;
       const qsc = qs >= 8 ? "score-high" : qs >= 6 ? "score-mid" : "score-low";
+      const question = String(q.question || "");
+      const questionNumber = Math.max(1, Math.floor(Number(q.q_num) || 1));
       breakdown += `
         <div class="ir-breakdown-row">
-          <span class="ir-bq-num">Q${q.q_num}</span>
-          <span class="ir-bq-text" title="${_esc(q.question)}">
+          <span class="ir-bq-num">Q${questionNumber}</span>
+          <span class="ir-bq-text" title="${_esc(question)}">
             ${_esc(q.question.length > 70 ? q.question.slice(0, 70) + "…" : q.question)}
           </span>
           <span class="ir-bq-score ${qsc}">${qs}/10</span>
         </div>`;
     }
 
-    const chatId = Store.currentId;
     const div = document.createElement("div");
     div.className = "iw-report-card";
     div.innerHTML = `
@@ -576,6 +647,12 @@ const Interview = (() => {
         <p class="ir-feedback-text">${_esc(report.overall_feedback)}</p>
       </div>` : ""}
 
+      ${report.camera_coaching ? `
+      <div class="ir-feedback-section iw-eye-report">
+        <strong>Camera-facing practice cue · ${Number(report.camera_coaching.percentage)}%</strong>
+        <p>${_esc(report.camera_coaching.feedback)} This estimate is approximate and can vary with camera position, lighting, glasses, and device. It was not used to score your answers.</p>
+      </div>` : ""}
+
       ${report.improvement_areas && report.improvement_areas.length > 0 ? `
       <div class="ir-improvements-section">
         <h4>Key Areas to Focus &amp; Update</h4>
@@ -598,15 +675,7 @@ const Interview = (() => {
       ${typeBars ? `<div class="ir-type-section"><h4>Performance by Category</h4>${typeBars}</div>` : ""}
       ${breakdown ? `<div class="ir-breakdown"><h4>Question Breakdown</h4>${breakdown}</div>` : ""}
 
-      <div class="ir-footer">
-        <button class="ir-restart-btn" id="ir-restart-btn-${chatId}" type="button">Start a new interview</button>
-      </div>`;
-
-    // Wire restart button after insertion
-    setTimeout(() => {
-      const btn = document.getElementById(`ir-restart-btn-${chatId}`);
-      if (btn) btn.onclick = () => resetAndRestart();
-    }, 0);
+      `;
 
     return div;
   }
@@ -632,6 +701,7 @@ const Interview = (() => {
       ].filter(Boolean).join(" "),
       improvement_areas: gaps,
       breakdown,
+      camera_coaching: report.camera_coaching,
     };
   }
 
@@ -658,6 +728,14 @@ const Interview = (() => {
     if (bar)   bar.classList.add("collapsed");
     if (label) label.textContent = `${role || "Interview"} @ ${company || "Company"}`;
     if (prog)  prog.style.display = "flex";
+    _setInterviewStage(true);
+  }
+
+  function _setInterviewStage(active) {
+    document.getElementById("iw-interview-stage")?.classList.toggle("active", Boolean(active));
+    const app = document.getElementById("app");
+    app?.classList.toggle("iw-live-mode", Boolean(active));
+    app?.classList.remove("iw-results-mode");
   }
 
   function _updateProgress() {
@@ -675,6 +753,10 @@ const Interview = (() => {
         ? `Question ${_currentQNum} · Adaptive`
         : `Q${_currentQNum} / ${_totalQ}`;
     }
+    const stageProgress = document.getElementById("iw-stage-progress");
+    if (stageProgress) stageProgress.textContent = _interviewMode === "adaptive"
+      ? `Question ${_currentQNum}`
+      : `Question ${_currentQNum} of ${_totalQ}`;
     if (scoreEl && _scores.length > 0) {
       const avg = (_scores.reduce((a, b) => a + b, 0) / _scores.length).toFixed(1);
       scoreEl.textContent = `Avg: ${avg}/10`;
@@ -686,15 +768,19 @@ const Interview = (() => {
     const label = document.getElementById("ip-label");
     if (fill)  { fill.style.width = "100%"; fill.classList.add("ip-complete"); }
     if (label) { label.textContent = "Complete"; }
+    const stageProgress = document.getElementById("iw-stage-progress");
+    if (stageProgress) stageProgress.textContent = "Interview complete";
   }
 
   // ── Reset ──────────────────────────────────────────────────
   function resetAndRestart() {
     _isActive    = false;
+    _isSubmitting = false;
     _currentQNum = 0;
     _totalQ      = 0;
     _currentQuestionId = "";
     _scores      = [];
+    _setInterviewStage(false);
     stopVoice();
     _clearResumeFile();
     const fileInput = document.getElementById("ic-resume-file");
@@ -829,6 +915,22 @@ const Interview = (() => {
       .trim();
 
     const utterance = new SpeechSynthesisUtterance(cleaned);
+    utterance.onstart = () => {
+      document.getElementById("iw-ai-scene")?.closest(".iw-ai-tile")?.classList.add("speaking");
+      const status = document.getElementById("iw-ai-status");
+      if (status) status.textContent = "SPEAKING";
+      const stageStatus = document.getElementById("iw-stage-status");
+      if (stageStatus) stageStatus.textContent = "Interviewer speaking";
+    };
+    utterance.onend = () => {
+      document.getElementById("iw-ai-scene")?.closest(".iw-ai-tile")?.classList.remove("speaking");
+      const status = document.getElementById("iw-ai-status");
+      if (status) status.textContent = "READY";
+      const stageStatus = document.getElementById("iw-stage-status");
+      if (stageStatus && _isActive) stageStatus.textContent = "Your turn to answer";
+      const recordingLabel = document.getElementById("iw-recording-label");
+      if (recordingLabel && _isActive) recordingLabel.textContent = "Tap the microphone when you are ready to answer.";
+    };
     const voices = window.speechSynthesis.getVoices();
     const enVoice = voices.find(v => v.lang.startsWith("en"));
     if (enVoice) utterance.voice = enVoice;
@@ -849,35 +951,37 @@ const Interview = (() => {
       _isListening = true;
       _speechBaseText = document.getElementById("iw-answer-input")?.value.trim() || "";
       _speechTranscript = "";
-      _hasSpeechTranscript = false;
       const micBtn = document.getElementById("iw-mic-btn");
       if (micBtn) {
         micBtn.classList.add("listening");
-        micBtn.textContent = "Stop";
+        micBtn.setAttribute("aria-pressed", "true");
+        const label = document.getElementById("iw-mic-label");
+        if (label) label.textContent = "Stop & submit";
       }
+      const recordingLabel = document.getElementById("iw-recording-label");
+      if (recordingLabel) recordingLabel.textContent = "Listening to your answer…";
+      document.getElementById("iw-recording-state")?.classList.add("recording");
       const statusBar = document.getElementById("iw-mic-status");
       if (statusBar) statusBar.style.display = "flex";
     };
 
     _recognition.onresult = event => {
-      const finalParts = [];
       const transcriptParts = [];
       for (let i = 0; i < event.results.length; ++i) {
         const transcript = event.results[i][0].transcript;
         transcriptParts.push(transcript);
-        if (event.results[i].isFinal) finalParts.push(transcript);
       }
       _speechTranscript = transcriptParts.join(" ").trim();
-      if (finalParts.length) _hasSpeechTranscript = true;
       const answerEl = document.getElementById("iw-answer-input");
       if (answerEl && _speechTranscript) {
         answerEl.value = [_speechBaseText, _speechTranscript].filter(Boolean).join(" ");
       }
+      const transcriptPreview = document.getElementById("iw-live-transcript");
+      if (transcriptPreview) transcriptPreview.textContent = _speechTranscript;
     };
 
     _recognition.onerror = event => {
       console.error("Speech recognition error:", event.error);
-      _hasSpeechTranscript = false;
       if (event.error === "not-allowed") {
         UI.showToast("Microphone access denied. Please grant permission in browser settings.", "error");
       }
@@ -889,13 +993,21 @@ const Interview = (() => {
       const micBtn = document.getElementById("iw-mic-btn");
       if (micBtn) {
         micBtn.classList.remove("listening");
-        micBtn.textContent = "Speak";
+        micBtn.setAttribute("aria-pressed", "false");
       }
+      const micLabel = document.getElementById("iw-mic-label");
+      if (micLabel) micLabel.textContent = "Start speaking";
+      document.getElementById("iw-recording-state")?.classList.remove("recording");
       const statusBar = document.getElementById("iw-mic-status");
       if (statusBar) statusBar.style.display = "none";
-      const shouldSubmit = _hasSpeechTranscript && _speechTranscript.trim();
-      _hasSpeechTranscript = false;
-      if (shouldSubmit && _isActive) send();
+      const shouldSubmit = _speechTranscript.trim();
+      const recordingLabel = document.getElementById("iw-recording-label");
+      if (shouldSubmit && _isActive) {
+        if (recordingLabel) recordingLabel.textContent = "Answer captured · preparing feedback…";
+        send();
+      } else if (_isActive && recordingLabel) {
+        recordingLabel.textContent = "No speech detected. Tap the microphone and try again.";
+      }
     };
   }
 
@@ -927,47 +1039,39 @@ const Interview = (() => {
   }
 
   function stopVoice() {
-    _hasSpeechTranscript = false;
     _stopSpeechRecognition();
     if (window.speechSynthesis) window.speechSynthesis.cancel();
     _stopCameraPreview();
   }
 
   function initVoiceToggle() {
-    const btn = document.getElementById("voice-toggle-btn");
-    if (!btn) return;
-    
+    const buttons = [
+      document.getElementById("voice-toggle-btn"),
+      document.getElementById("iw-audio-toggle"),
+    ].filter(Boolean);
+    if (!buttons.length) return;
+
     const saved = localStorage.getItem("user_interview_voice_muted");
-    if (saved === "true") {
-      _voiceMuted = true;
-      btn.textContent = "Voice off";
-      btn.classList.add("muted");
-    } else {
-      _voiceMuted = false;
-      btn.textContent = "Voice on";
-      btn.classList.remove("muted");
-    }
-    
-    btn.onclick = () => {
+    _voiceMuted = saved === "true";
+    const syncButtons = () => buttons.forEach(btn => {
+      btn.textContent = _voiceMuted ? "Voice off" : "Voice on";
+      btn.classList.toggle("muted", _voiceMuted);
+      btn.setAttribute("aria-pressed", String(_voiceMuted));
+    });
+    syncButtons();
+
+    buttons.forEach(btn => { btn.onclick = () => {
       _voiceMuted = !_voiceMuted;
+      syncButtons();
+      localStorage.setItem("user_interview_voice_muted", String(_voiceMuted));
       if (_voiceMuted) {
-        btn.textContent = "Voice off";
-        btn.classList.add("muted");
-        localStorage.setItem("user_interview_voice_muted", "true");
         if (window.speechSynthesis) window.speechSynthesis.cancel();
       } else {
-        btn.textContent = "Voice on";
-        btn.classList.remove("muted");
-        localStorage.setItem("user_interview_voice_muted", "false");
-        const wrap = document.getElementById("messages-wrap");
-        if (wrap) {
-          const qTextEl = wrap.querySelector(".iw-q-text");
-          if (qTextEl) {
-            _speakText(qTextEl.textContent);
-          }
-        }
+        const question = document.getElementById("iw-stage-question")?.textContent
+          || document.querySelector("#messages-wrap .iw-q-text")?.textContent;
+        if (question && _isActive) _speakText(question);
       }
-    };
+    }; });
   }
 
   function initMicButton() {
@@ -1006,15 +1110,27 @@ const Interview = (() => {
         button.textContent = "Turn camera off";
         button.setAttribute("aria-pressed", "true");
       }
+      document.querySelector(".iw-candidate-tile")?.classList.add("camera-on");
+      const eyeStatus = document.getElementById("iw-eye-status");
+      if (eyeStatus) eyeStatus.textContent = "CAMERA ON";
+      const eyeConsent = document.getElementById("iw-eye-coach-consent")?.checked;
+      const feedback = document.getElementById("iw-eye-feedback");
+      if (eyeConsent) {
+        if (feedback) feedback.textContent = "Loading on-device camera-facing coach…";
+        _startEyeAnalysis(video);
+      } else if (feedback) {
+        feedback.textContent = "Camera on · analysis is off";
+      }
     } catch (error) {
       _stopCameraPreview();
       UI.showToast(error.name === "NotAllowedError"
-        ? "Camera access was denied. You can continue without video."
-        : "Could not start camera preview. You can continue without video.", "warning");
+        ? "Camera access was denied. You can continue with voice only."
+        : "Could not start camera preview. You can continue with voice only.", "warning");
     }
   }
 
   function _stopCameraPreview() {
+    _stopEyeAnalysis();
     if (_cameraStream) {
       _cameraStream.getTracks().forEach(track => track.stop());
       _cameraStream = null;
@@ -1025,14 +1141,163 @@ const Interview = (() => {
     if (video) video.srcObject = null;
     if (preview) preview.style.display = "none";
     if (button) {
-      button.textContent = "Camera preview";
+      button.textContent = "Turn camera on";
       button.setAttribute("aria-pressed", "false");
     }
+    document.querySelector(".iw-candidate-tile")?.classList.remove("camera-on");
+    const eyeStatus = document.getElementById("iw-eye-status");
+    if (eyeStatus) eyeStatus.textContent = "CAMERA OFF";
+    const feedback = document.getElementById("iw-eye-feedback");
+    if (feedback) feedback.textContent = "Optional self-view";
+  }
+
+  async function _startEyeAnalysis(video) {
+    try {
+      if (!_faceLandmarker) {
+        const visionModule = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs");
+        const vision = await visionModule.FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm"
+        );
+        const modelUrl = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+        try {
+          _faceLandmarker = await visionModule.FaceLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: "GPU" },
+            runningMode: "VIDEO", numFaces: 1,
+          });
+        } catch {
+          _faceLandmarker = await visionModule.FaceLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: modelUrl }, runningMode: "VIDEO", numFaces: 1,
+          });
+        }
+      }
+      const feedback = document.getElementById("iw-eye-feedback");
+      const status = document.getElementById("iw-eye-status");
+      if (feedback) feedback.textContent = "On-device estimate running · look toward your camera";
+      if (status) status.textContent = "COACHING ON";
+      _lastFaceTimestamp = 0;
+      _eyeAnalysisTimer = window.setInterval(() => {
+        if (!_cameraStream || !_faceLandmarker || video.readyState < 2) return;
+        try {
+          _lastFaceTimestamp = Math.max(performance.now(), _lastFaceTimestamp + 1);
+          const result = _faceLandmarker.detectForVideo(video, _lastFaceTimestamp);
+          const points = result.faceLandmarks?.[0];
+          if (!points || points.length < 478) return;
+          const eyeCentered = (irisIndex, cornerA, cornerB) => {
+            const iris = points[irisIndex];
+            const a = points[cornerA].x;
+            const b = points[cornerB].x;
+            const width = Math.abs(b - a);
+            if (width < 0.001) return false;
+            const ratio = (iris.x - Math.min(a, b)) / width;
+            return ratio >= 0.28 && ratio <= 0.72;
+          };
+          const leftEye = eyeCentered(468, 33, 133);
+          const rightEye = eyeCentered(473, 362, 263);
+          const faceWidth = Math.abs(points[454].x - points[234].x);
+          const midFace = (points[454].x + points[234].x) / 2;
+          const centeredHead = faceWidth > 0.001 && Math.abs(points[1].x - midFace) / faceWidth < 0.14;
+          _eyeSamples += 1;
+          if (leftEye && rightEye && centeredHead) _screenFacingSamples += 1;
+          if (feedback && _eyeSamples >= 8) {
+            const pct = Math.round(100 * _screenFacingSamples / _eyeSamples);
+            feedback.textContent = `Camera-facing estimate: ${pct}% of clear samples`;
+          }
+        } catch (error) {
+          console.debug("Local camera coaching frame skipped:", error);
+        }
+      }, 400);
+    } catch (error) {
+      const feedback = document.getElementById("iw-eye-feedback");
+      const status = document.getElementById("iw-eye-status");
+      if (feedback) feedback.textContent = "On-device face model unavailable; camera preview still works";
+      if (status) status.textContent = "PREVIEW ONLY";
+      console.warn("Camera-facing coach unavailable:", error);
+    }
+  }
+
+  function _stopEyeAnalysis() {
+    if (_eyeAnalysisTimer) window.clearInterval(_eyeAnalysisTimer);
+    _eyeAnalysisTimer = null;
+    if (_faceLandmarker) {
+      try { _faceLandmarker.close(); } catch { /* tolerate a partially loaded model */ }
+      _faceLandmarker = null;
+    }
+  }
+
+  function _getCameraCoachingSummary() {
+    if (!document.getElementById("iw-eye-coach-consent")?.checked || _eyeSamples < 8) return null;
+    const percentage = Math.round(100 * _screenFacingSamples / _eyeSamples);
+    return {
+      percentage,
+      feedback: percentage >= 70
+        ? "In this practice session, your face and gaze were often oriented toward the camera."
+        : "Try moving the interview window close to the camera and glancing at the lens while listening.",
+    };
+  }
+
+  async function loadHistory() {
+    const host = document.getElementById("iw-performance-history");
+    try {
+      const history = await Api.getAdaptiveInterviewHistory();
+      _renderPerformanceDashboard(history);
+      if (!host) return;
+      if (!history.length) {
+        host.textContent = "Your completed interview practice scores will appear here.";
+        return;
+      }
+      const chips = history.slice(0, 5).map(item =>
+        `<span class="iw-history-chip">${_esc(item.role || "Interview")} · ${_esc(String(item.average_score))}/10 · ${item.answer_count} answers</span>`
+      ).join("");
+      host.innerHTML = `<strong>Recent practice</strong><div class="iw-history-list">${chips}</div>`;
+    } catch (error) {
+      if (host) host.textContent = "Performance history is unavailable right now.";
+      const metrics = document.getElementById("iw-dashboard-metrics");
+      const list = document.getElementById("iw-dashboard-history");
+      if (metrics) metrics.innerHTML = "";
+      if (list) list.innerHTML = `<div class="iw-dashboard-empty">Performance history is unavailable right now. Your interview feedback is still shown below.</div>`;
+      console.warn("Interview history could not be loaded:", error);
+    }
+  }
+
+  function _renderPerformanceDashboard(history) {
+    const metrics = document.getElementById("iw-dashboard-metrics");
+    const list = document.getElementById("iw-dashboard-history");
+    if (!metrics || !list) return;
+    const completed = (Array.isArray(history) ? history : []).filter(item =>
+      item.status === "completed" && Number.isFinite(Number(item.average_score))
+    );
+    const totalAnswers = completed.reduce((sum, item) => sum + (Number(item.answer_count) || 0), 0);
+    const average = completed.length
+      ? (completed.reduce((sum, item) => sum + Number(item.average_score), 0) / completed.length).toFixed(1)
+      : "—";
+    metrics.innerHTML = `
+      <div class="iw-dashboard-metric"><strong>${completed.length}</strong><span>Completed sessions</span></div>
+      <div class="iw-dashboard-metric"><strong>${average}${completed.length ? "/10" : ""}</strong><span>Average session score</span></div>
+      <div class="iw-dashboard-metric"><strong>${totalAnswers}</strong><span>Answers practiced</span></div>`;
+
+    if (!completed.length) {
+      list.innerHTML = `<div class="iw-dashboard-empty">Your completed sessions and performance trend will appear here.</div>`;
+      return;
+    }
+    list.innerHTML = completed.slice(0, 8).map(item => {
+      const role = _esc(item.role || "Interview practice");
+      const company = item.company ? ` · ${_esc(item.company)}` : "";
+      const updated = item.updated_at ? new Date(`${String(item.updated_at).replace(" ", "T")}Z`) : null;
+      const date = updated && !Number.isNaN(updated.getTime())
+        ? updated.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
+        : "Completed practice";
+      return `<article class="iw-dashboard-row">
+        <div><div class="iw-dashboard-row-title">${role}${company}</div><div class="iw-dashboard-row-meta">${Number(item.answer_count) || 0} answers</div></div>
+        <span class="iw-dashboard-row-date">${_esc(date)}</span>
+        <strong class="iw-dashboard-row-score">${Number(item.average_score).toFixed(1)}/10</strong>
+      </article>`;
+    }).join("");
   }
 
   return {
     start,
     send,
+    isActive: () => _isActive,
     renderMessages,
     resetAndRestart,
     initUploadZone,
@@ -1040,6 +1305,7 @@ const Interview = (() => {
     initVoiceToggle,
     initMicButton,
     initCameraButton,
+    loadHistory,
     stopVoice,
   };
 })();

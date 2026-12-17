@@ -31,6 +31,16 @@ const UI = (() => {
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
+  function _safeExternalHttpUrl(value) {
+    try {
+      const url = new URL(String(value || ""), window.location.href);
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return "";
+      return url.href;
+    } catch {
+      return "";
+    }
+  }
+
   function _renderMarkdown(content) {
     if (!content) return "";
     const ready = window.marked && typeof marked.parse === "function"
@@ -78,7 +88,7 @@ const UI = (() => {
     messagesWrap.innerHTML = "";
 
     if (!messages || messages.length === 0) {
-      if (mode === "career") messagesWrap.appendChild(_buildEmptyState());
+      messagesWrap.appendChild(mode === "career" ? _buildEmptyState() : _buildStudyEmptyState());
       return;
     }
 
@@ -123,6 +133,43 @@ const UI = (() => {
     });
 
     if (!skipScroll) messagesWrap.scrollTop = messagesWrap.scrollHeight;
+  }
+
+  function _buildStudyEmptyState() {
+    const d = document.createElement("section");
+    d.className = "study-empty-state";
+    d.setAttribute("aria-labelledby", "study-empty-title");
+    d.innerHTML = `
+      <div class="study-empty-copy">
+        <p class="study-empty-kicker">YOUR LEARNING SPACE</p>
+        <h1 id="study-empty-title">Understand it. See it. Use it.</h1>
+        <p class="study-empty-description">Ask a question and get clear notes, a visual explanation, and a short practice check in one lesson.</p>
+        <div class="study-prompt-list" aria-label="Example questions">
+          <button type="button" class="study-prompt" data-prompt="Explain Python loops with a visual example and a short practice question."><span>01</span><span>Explain a concept with a visual example</span><span aria-hidden="true">↗</span></button>
+          <button type="button" class="study-prompt" data-prompt="Help me understand photosynthesis step by step, then check my understanding."><span>02</span><span>Learn a topic and check my understanding</span><span aria-hidden="true">↗</span></button>
+          <button type="button" class="study-prompt" data-prompt="Turn my notes on database normalization into clear study notes and a concept map."><span>03</span><span>Turn my notes into a concept map</span><span aria-hidden="true">↗</span></button>
+        </div>
+      </div>
+      <div class="study-preview" aria-label="A lesson combines explanation, visual learning, and practice">
+        <div class="study-preview-top"><span>LESSON PREVIEW</span><span class="study-preview-live"><i></i> READY WHEN YOU ARE</span></div>
+        <div class="study-preview-title">One idea, three ways to learn</div>
+        <div class="study-preview-visual" aria-hidden="true">
+          <div class="study-node study-node-a">Concept</div><span class="study-link study-link-a"></span>
+          <div class="study-node study-node-b">Example</div><span class="study-link study-link-b"></span>
+          <div class="study-node study-node-c">You try</div>
+        </div>
+        <div class="study-preview-footer"><span>01&nbsp; Explain</span><span>02&nbsp; Visualize</span><span>03&nbsp; Practice</span></div>
+      </div>`;
+    d.querySelectorAll(".study-prompt").forEach(button => {
+      button.addEventListener("click", () => {
+        const input = document.getElementById("user-input");
+        if (!input) return;
+        input.value = button.dataset.prompt || "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      });
+    });
+    return d;
   }
 
   function _buildEmptyState() {
@@ -456,7 +503,7 @@ const UI = (() => {
   let _activeAnimStage = 0;
   let _activeAnimData = null;
 
-  function renderConceptViewer(concepts, container) {
+  function renderConceptViewer(concepts, container, context = {}) {
     if (!concepts || concepts.length === 0 || !container) return;
     _activeConcept = concepts[0];
 
@@ -478,6 +525,27 @@ const UI = (() => {
 
     const tabsContainer = wrap.querySelector("#concept-tabs-container");
     const activeCard = wrap.querySelector("#concept-active-card");
+    const visualHost = context.visualHost || null;
+
+    function renderInlineVisual(concept) {
+      if (!visualHost) return;
+      const visual = document.createElement("section");
+      visual.className = "lesson-visual-summary";
+      visual.setAttribute("aria-label", `Visual explanation for ${concept.title || "this lesson"}`);
+      visual.innerHTML = `
+        <div class="lesson-visual-summary-heading">
+          <div><span>VISUAL EXPLANATION</span><strong>See how this idea is structured</strong></div>
+          <small>Select a concept below to update the map</small>
+        </div>
+        ${_conceptMapMarkup(concept)}`;
+      const previous = visualHost.querySelector(".lesson-visual-summary");
+      const explanationHeading = [...visualHost.children].find(element =>
+        /^H[1-6]$/.test(element.tagName) && element.textContent.trim().toLowerCase() === "explanation"
+      );
+      if (previous) previous.replaceWith(visual);
+      else if (explanationHeading) explanationHeading.before(visual);
+      else visualHost.appendChild(visual);
+    }
 
     function updateTabs() {
       tabsContainer.innerHTML = "";
@@ -496,13 +564,18 @@ const UI = (() => {
 
     function renderActiveCard() {
       const c = _activeConcept;
+      renderInlineVisual(c);
       const rec = c.visual_recommendation || {};
       const diffClass = `difficulty-${c.difficulty || "beginner"}`;
       const pointsList = (c.key_points || [])
         .map(pt => `<li style="margin-bottom:4px;color:var(--text);">${_escapeHtml(pt)}</li>`)
         .join("");
+      const conceptMap = visualHost ? "" : _conceptMapMarkup(c);
 
       activeCard.innerHTML = `
+        <div class="lesson-source-note">${context.sourceExcerpt
+          ? `<strong>Source used: uploaded study material</strong><p>The generated explanation may add background knowledge. This excerpt is saved with this lesson and included in your data export.</p><details><summary>View the exact excerpt used</summary><blockquote>${_escapeHtml(context.sourceExcerpt)}</blockquote></details>`
+          : "Source note: no reference document was attached. Check your course material for syllabus-specific wording or citations."}</div>
         <div class="concept-meta-bar">
           <span class="concept-badge ${diffClass}">${_escapeHtml(c.difficulty || "beginner")}</span>
           <span class="concept-badge">${c.estimated_minutes || 8} min read</span>
@@ -519,6 +592,7 @@ const UI = (() => {
         <p style="font-size:13px;color:var(--text2);line-height:1.6;margin-bottom:1rem;">
           ${_escapeHtml(c.explanation)}
         </p>
+        ${conceptMap}
         ${pointsList ? `<ul style="padding-left:1.25rem;font-size:13px;margin-bottom:1rem;">${pointsList}</ul>` : ""}
         ${c.example ? `
           <div style="background:var(--bg3);border-left:3px solid var(--accent);padding:8px 12px;border-radius:4px;margin-bottom:1rem;">
@@ -527,11 +601,26 @@ const UI = (() => {
           </div>
         ` : ""}
 
+        <form class="lesson-check-form">
+          <label for="lesson-check-answer"><strong>Try it · explain it in your own words</strong>
+            <small>${_escapeHtml(c.learning_objective || `Describe one important idea about ${c.title}.`)}</small>
+          </label>
+          <textarea id="lesson-check-answer" rows="3" maxlength="4000" required placeholder="Write what you understand so far…"></textarea>
+          <fieldset class="lesson-recall-rating">
+            <legend>How well could you recall that without looking?</legend>
+            <label><input type="radio" name="lesson-recall-rating" value="again" required> I need to review it</label>
+            <label><input type="radio" name="lesson-recall-rating" value="hard"> I recalled it with effort</label>
+            <label><input type="radio" name="lesson-recall-rating" value="easy"> I recalled it easily</label>
+          </fieldset>
+          <button class="btn btn-secondary" type="submit">Save recall &amp; get feedback</button>
+          <p class="lesson-check-note">Your answer is saved as a review attempt and sent to the tutor for feedback. Your rating sets the next review date; it is not an AI grade.</p>
+        </form>
+
         <div class="visual-format-selector">
-          <span class="visual-format-label">Select Learning Visual:</span>
+          <span class="visual-format-label">Explore the visual:</span>
           <button class="vf-btn" type="button" data-format="diagram">Diagram</button>
           <button class="vf-btn" type="button" data-format="animation">Animation</button>
-          <button class="vf-btn vf-video" type="button" data-format="video">Video explainer</button>
+          <button class="vf-btn vf-video" type="button" data-format="video">Narrated slides</button>
         </div>
       `;
 
@@ -542,10 +631,52 @@ const UI = (() => {
           openVisualModal(_activeConcept, format);
         };
       });
+      const checkForm = activeCard.querySelector(".lesson-check-form");
+      checkForm.onsubmit = async event => {
+        event.preventDefault();
+        const answer = checkForm.querySelector("textarea").value.trim();
+        const rating = checkForm.querySelector('input[name="lesson-recall-rating"]:checked')?.value;
+        const submit = checkForm.querySelector('button[type="submit"]');
+        if (answer.length < 8 || !rating) return;
+        submit.disabled = true;
+        submit.textContent = "Saving recall…";
+        try {
+          const result = await Api.submitConceptReview(c.concept_id, { answerText: answer, recallRating: rating });
+          const interval = result.review?.interval_days;
+          showToast(`Recall saved. We’ll offer this again in ${interval} day${interval === 1 ? "" : "s"}.`, "success");
+        } catch (error) {
+          submit.disabled = false;
+          submit.textContent = "Save recall & get feedback";
+          showToast(error.message || "Could not save your recall review.", "error");
+          return;
+        }
+        const composer = document.getElementById("user-input");
+        const send = document.getElementById("send-btn");
+        composer.value = `Give me feedback on my explanation of ${c.title}. Learning objective: ${c.learning_objective || c.definition}. My answer: ${answer}`;
+        composer.dispatchEvent(new Event("input", { bubbles: true }));
+        send.click();
+      };
     }
 
     updateTabs();
     renderActiveCard();
+  }
+
+  function _conceptMapMarkup(concept) {
+    const points = (concept.key_points || []).filter(Boolean).slice(0, 4);
+    if (!points.length) {
+      [concept.definition, concept.explanation, concept.example].filter(Boolean).slice(0, 3).forEach(point => points.push(point));
+    }
+    if (!points.length) return "";
+    return `
+      <figure class="concept-visual-map" aria-label="Visual concept map for ${_escapeHtml(concept.title)}">
+        <figcaption><span class="concept-map-kicker">CONCEPT MAP</span><strong>How the ideas connect</strong></figcaption>
+        <div class="concept-map-core">${_escapeHtml(concept.title)}</div>
+        <div class="concept-map-branches" role="list">
+          ${points.map((point, index) => `<div class="concept-map-branch" role="listitem"><span class="concept-map-index">${index + 1}</span><span>${_escapeHtml(point)}</span></div>`).join("")}
+        </div>
+        <p class="concept-map-hint">Start with the main idea, then follow each connected part.</p>
+      </figure>`;
   }
 
   function openVisualModal(concept, format) {
@@ -575,6 +706,7 @@ const UI = (() => {
     if (closeBtn) closeBtn.onclick = () => {
       modal.style.display = "none";
       _stopAnimation();
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     };
 
     _loadVisualFormat(concept, format);
@@ -589,13 +721,14 @@ const UI = (() => {
 
     _stopAnimation();
     animControls.style.display = "none";
-    statusText.textContent = `Generating ${format}...`;
+    const visualName = format === "video" ? "narrated slides" : format;
+    statusText.textContent = `Generating ${visualName}...`;
 
     // Render loading spinner
     content.innerHTML = `
       <div class="visual-job-progress">
         <div class="vj-spinner"></div>
-        <p style="font-size:13px;color:var(--text2);">Synthesizing ${format} visualization for ${concept.title}...</p>
+        <p style="font-size:13px;color:var(--text2);">Preparing ${visualName} for ${_escapeHtml(concept.title)}...</p>
       </div>
     `;
 
@@ -652,13 +785,13 @@ const UI = (() => {
           <div class="visual-job-progress">
             <div class="vj-spinner"></div>
             <p style="font-size:14px;color:var(--text);font-weight:600;margin-bottom:4px;">
-              Generating ${format.toUpperCase()}: ${concept.title}
+              Generating ${format === "video" ? "NARRATED SLIDES" : format.toUpperCase()}: ${_escapeHtml(concept.title)}
             </p>
             <span style="font-size:12px;color:var(--teal);text-transform:uppercase;letter-spacing:0.5px;">
               Stage: ${_escapeHtml(job.stage || "processing")}
             </span>
             <div class="vj-track">
-              <div class="vj-fill" style="width: ${progress}%;"></div>
+            <div class="vj-fill" style="width: ${Math.max(0, Math.min(100, Number(progress) || 0))}%;"></div>
             </div>
             <span style="font-size:11px;color:var(--text3);">${progress}% completed</span>
           </div>
@@ -684,21 +817,39 @@ const UI = (() => {
     const animControls = document.getElementById("vam-anim-controls");
     const metadata = asset.metadata || {};
 
-    statusText.textContent = `${format.toUpperCase()} Ready`;
+    statusText.textContent = `${format === "video" ? "NARRATED SLIDES" : format.toUpperCase()} Ready`;
 
     if (format === "diagram") {
-      content.innerHTML = `<div class="diagram-canvas" style="width:100%;text-align:center;">${metadata.svg || ""}</div>`;
-      if (window.mermaid && metadata.mermaid_code) {
-        try {
-          const mDiv = document.createElement("div");
-          mDiv.className = "mermaid";
-          mDiv.textContent = metadata.mermaid_code;
-          content.innerHTML = "";
-          content.appendChild(mDiv);
-          mermaid.init(undefined, mDiv);
-        } catch (e) {
-          content.innerHTML = metadata.svg || "<p>Diagram ready</p>";
+      content.replaceChildren();
+      const canvas = document.createElement("div");
+      canvas.className = "diagram-canvas";
+      canvas.style.width = "100%";
+      canvas.style.textAlign = "center";
+      const svg = typeof metadata.svg === "string" && metadata.svg.length <= 100_000 && /^\s*<svg\b/i.test(metadata.svg)
+        ? metadata.svg : "";
+      if (svg) {
+        const safeSvg = _parseSafeDiagramSvg(svg);
+        if (safeSvg) canvas.append(document.importNode(safeSvg, true));
+        else {
+          const fallback = document.createElement("p");
+          fallback.textContent = "The diagram could not be displayed. Use the text description below.";
+          canvas.append(fallback);
         }
+      } else {
+        const fallback = document.createElement("p");
+        fallback.textContent = "The diagram could not be displayed. Use the text description below.";
+        canvas.append(fallback);
+      }
+      content.append(canvas);
+      if (metadata.text_alternative) {
+        const details = document.createElement("details");
+        details.className = "visual-text-alternative";
+        const summary = document.createElement("summary");
+        summary.textContent = "Read a text description";
+        const description = document.createElement("p");
+        description.textContent = String(metadata.text_alternative).slice(0, 4000);
+        details.append(summary, description);
+        content.append(details);
       }
     } else if (format === "animation") {
       animControls.style.display = "flex";
@@ -708,22 +859,117 @@ const UI = (() => {
     }
   }
 
+  function _parseSafeDiagramSvg(svgText) {
+    try {
+      if (typeof svgText !== "string" || svgText.length > 200000) return null;
+      const parsed = new DOMParser().parseFromString(svgText, "image/svg+xml");
+      const root = parsed.documentElement;
+      if (!root || root.localName !== "svg" || root.namespaceURI !== "http://www.w3.org/2000/svg" || parsed.querySelector("parsererror")) return null;
+      const allowedElements = new Set(["svg", "rect", "text", "path", "defs", "marker", "g", "circle", "line", "polyline", "polygon"]);
+      const allowedAttributes = new Set([
+        "xmlns", "viewBox", "width", "height", "role", "aria-label", "x", "y", "x1", "y1", "x2", "y2",
+        "text-anchor", "fill", "font-family", "font-weight", "font-size", "d", "stroke", "stroke-width",
+        "rx", "ry", "points", "markerWidth", "markerHeight", "refX", "refY", "orient", "marker-end", "id",
+      ]);
+      let visitedNodes = 0;
+      const clean = node => {
+        visitedNodes += 1;
+        if (visitedNodes > 2000 || node.namespaceURI !== "http://www.w3.org/2000/svg") {
+          node.remove();
+          return;
+        }
+        for (const child of Array.from(node.children)) {
+          if (!allowedElements.has(child.localName) || child.namespaceURI !== "http://www.w3.org/2000/svg") {
+            child.remove();
+            continue;
+          }
+          for (const attribute of Array.from(child.attributes)) {
+            const name = attribute.name;
+            const value = attribute.value;
+            let valid = allowedAttributes.has(name);
+            if (name === "xmlns") valid = value === "http://www.w3.org/2000/svg";
+            if (["fill", "stroke"].includes(name)) valid = /^(?:#[0-9a-f]{3,8}|none|white|black|transparent)$/i.test(value);
+            if (name === "marker-end") valid = /^url\(#[a-z0-9_-]+\)$/i.test(value);
+            if (name === "id") valid = /^[a-z0-9_-]{1,40}$/i.test(value);
+            if (!valid) child.removeAttribute(name);
+          }
+          clean(child);
+        }
+        for (const attribute of Array.from(node.attributes)) {
+          const name = attribute.name;
+          const value = attribute.value;
+          let valid = allowedAttributes.has(name);
+          if (name === "xmlns") valid = value === "http://www.w3.org/2000/svg";
+          if (name === "fill") valid = /^(?:#[0-9a-f]{3,8}|none|white|black|transparent)$/i.test(value);
+          if (name === "stroke") valid = /^(?:#[0-9a-f]{3,8}|none|white|black|transparent)$/i.test(value);
+          if (name === "marker-end") valid = /^url\(#[a-z0-9_-]+\)$/i.test(value);
+          if (name === "id") valid = /^[a-z0-9_-]{1,40}$/i.test(value);
+          if (!valid) node.removeAttribute(name);
+        }
+      };
+      clean(root);
+      return root;
+    } catch {
+      return null;
+    }
+  }
+
   function _startAnimation(animData) {
     _activeAnimData = animData;
     _activeAnimStage = 0;
-    const stages = animData.stages || [];
+    const stages = Array.isArray(animData.stages) ? animData.stages.filter(stage => stage && typeof stage === "object").slice(0, 100) : [];
     const content = document.getElementById("vam-content");
     const speedSelect = document.getElementById("anim-speed-select");
+    if (!content || !stages.length) {
+      if (content) content.innerHTML = _visualTextAlternative(animData.text_alternative || "No animation steps are available for this concept.");
+      return;
+    }
 
     function renderStage(idx) {
       if (idx < 0 || idx >= stages.length) return;
       _activeAnimStage = idx;
       const st = stages[idx];
+      const visualState = st.visual_state && typeof st.visual_state === "object" ? st.visual_state : {};
+      const stageColor = /^#[0-9a-f]{6}$/i.test(String(st.color || "")) ? st.color : "#64748b";
+      const stageNumber = Number.isFinite(Number(st.step)) ? Math.max(1, Math.floor(Number(st.step))) : idx + 1;
+      const stageBadge = _escapeHtml(st.state_badge || "In progress");
+
+      if (visualState.kind === "binary_search") {
+        const state = visualState;
+        const values = Array.isArray(state.values) ? state.values.slice(0, 100) : [];
+        const items = values.map((value, index) => {
+          const isFound = index === state.found_index;
+          const isMid = index === state.mid;
+          const excluded = index < state.low || index > state.high;
+          const tags = [];
+          if (index === state.low) tags.push("low");
+          if (index === state.high) tags.push("high");
+          if (isMid) tags.push("mid");
+          if (isMid && excluded && !isFound) tags.push("discarded");
+          if (isFound) tags.push("found");
+          return `
+            <div class="binary-search-item ${isFound ? "is-found" : isMid ? "is-mid" : ""} ${excluded && !isFound ? "is-excluded" : ""}" role="listitem">
+              <span class="binary-search-index">index ${index}</span>
+              <strong>${_escapeHtml(value)}</strong>
+              <span class="binary-search-tags">${tags.map(_escapeHtml).join(" · ") || "in range"}</span>
+            </div>`;
+        }).join("");
+        content.innerHTML = `
+          <section class="binary-search-visual" aria-live="polite">
+            <div class="binary-search-step">Step ${stageNumber} of ${stages.length}: ${stageBadge}</div>
+            <h4>${_escapeHtml(st.title)}</h4>
+            <p>${_escapeHtml(st.description)}</p>
+            <div class="binary-search-array" role="list" aria-label="Sorted values and current search range">${items}</div>
+            <p class="binary-search-target">Target: <strong>${_escapeHtml(state.target)}</strong></p>
+          </section>
+          ${_visualTextAlternative(animData.text_alternative)}`;
+        return;
+      }
 
       content.innerHTML = `
         <div style="width:100%;max-width:600px;text-align:center;padding:1rem;">
-          <div style="display:inline-block;padding:4px 12px;border-radius:12px;background:${st.color}22;color:${st.color};border:1px solid ${st.color}44;font-size:12px;font-weight:700;margin-bottom:0.75rem;">
-            Step ${st.step} of ${stages.length}: ${st.state_badge}
+            <div style="display:inline-block;padding:4px 12px;border-radius:12px;background:${stageColor}22;color:${stageColor};border:1px solid ${stageColor}44;font-size:12px;font-weight:700;margin-bottom:0.75rem;">
+            Step ${stageNumber} of ${stages.length}: ${stageBadge}
           </div>
           <h4 style="font-family:var(--font-display);font-size:1.2rem;color:var(--text);margin-bottom:0.5rem;">
             ${_escapeHtml(st.title)}
@@ -732,22 +978,23 @@ const UI = (() => {
             ${_escapeHtml(st.description)}
           </p>
           <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:1rem;">
-            <div style="padding:12px 18px;border-radius:8px;background:${st.visual_state.input_active ? 'var(--teal)' : 'var(--surface2)'};color:${st.visual_state.input_active ? '#080a10' : 'var(--text2)'};font-weight:600;font-size:13px;">
+            <div style="padding:12px 18px;border-radius:8px;background:${visualState.input_active ? 'var(--teal)' : 'var(--surface2)'};color:${visualState.input_active ? '#080a10' : 'var(--text2)'};font-weight:600;font-size:13px;">
               Input State
             </div>
             <span style="color:var(--text3);">then</span>
-            <div style="padding:12px 18px;border-radius:8px;background:${st.visual_state.processing_active ? 'var(--accent)' : 'var(--surface2)'};color:#fff;font-weight:600;font-size:13px;">
+            <div style="padding:12px 18px;border-radius:8px;background:${visualState.processing_active ? 'var(--accent)' : 'var(--surface2)'};color:#fff;font-weight:600;font-size:13px;">
               Active Transformation
             </div>
             <span style="color:var(--text3);">then</span>
-            <div style="padding:12px 18px;border-radius:8px;background:${st.visual_state.output_active ? '#10b981' : 'var(--surface2)'};color:${st.visual_state.output_active ? '#fff' : 'var(--text2)'};font-weight:600;font-size:13px;">
+            <div style="padding:12px 18px;border-radius:8px;background:${visualState.output_active ? '#10b981' : 'var(--surface2)'};color:${visualState.output_active ? '#fff' : 'var(--text2)'};font-weight:600;font-size:13px;">
               Validated Invariant
             </div>
           </div>
           <div style="font-size:12px;color:var(--teal);font-style:italic;">
-            Status: ${_escapeHtml(st.visual_state.status_text || "")}
+            Status: ${_escapeHtml(visualState.status_text || "")}
           </div>
         </div>
+        ${_visualTextAlternative(animData.text_alternative)}
       `;
     }
 
@@ -782,6 +1029,11 @@ const UI = (() => {
     };
   }
 
+  function _visualTextAlternative(text) {
+    if (!text) return "";
+    return `<details class="visual-text-alternative"><summary>Read a text description</summary><p>${_escapeHtml(text)}</p></details>`;
+  }
+
   function _stopAnimation() {
     if (_activeAnimationTimer) {
       clearInterval(_activeAnimationTimer);
@@ -793,19 +1045,27 @@ const UI = (() => {
 
   function _displayVideoPlayer(concept, videoData) {
     const content = document.getElementById("vam-content");
-    const scenes = videoData.scenes || [];
+    const scenes = Array.isArray(videoData.scenes)
+      ? videoData.scenes.filter(scene => scene && typeof scene === "object").slice(0, 20)
+      : [];
+    if (!scenes.length) {
+      content.textContent = "Narrated slides are unavailable. Return to the lesson text and diagram.";
+      return;
+    }
     let currentSceneIdx = 0;
 
     function renderScene(idx) {
       if (idx >= scenes.length) idx = 0;
       currentSceneIdx = idx;
       const sc = scenes[idx];
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      const sceneNumber = Number.isFinite(Number(sc.scene_number)) ? Math.max(1, Math.floor(Number(sc.scene_number))) : idx + 1;
 
       content.innerHTML = `
         <div class="video-explainer-card">
           <div class="video-slide-display">
             <span style="font-size:11px;color:var(--teal);text-transform:uppercase;font-weight:700;margin-bottom:4px;">
-              Scene ${sc.scene_number} of ${scenes.length}
+              Scene ${sceneNumber} of ${scenes.length}
             </span>
             <div class="video-slide-title">${_escapeHtml(sc.heading)}</div>
             <div class="video-slide-sub">${_escapeHtml(sc.subheading)}</div>
@@ -823,11 +1083,16 @@ const UI = (() => {
 
       document.getElementById("vid-prev-scene").onclick = () => renderScene(Math.max(0, currentSceneIdx - 1));
       document.getElementById("vid-next-scene").onclick = () => renderScene(Math.min(scenes.length - 1, currentSceneIdx + 1));
-      document.getElementById("vid-play-audio").onclick = () => {
+      const speakButton = document.getElementById("vid-play-audio");
+      speakButton.hidden = videoData.voiceover_enabled === false;
+      speakButton.disabled = !("speechSynthesis" in window && "SpeechSynthesisUtterance" in window);
+      speakButton.title = speakButton.disabled ? "Browser speech is not available. Read the narration text shown above." : "Read this scene aloud using browser speech";
+      speakButton.onclick = () => {
         if ("speechSynthesis" in window) {
           window.speechSynthesis.cancel();
           const utterance = new SpeechSynthesisUtterance(sc.narration);
           utterance.rate = 1.0;
+          if (/^[a-z]{2}(?:-[A-Z]{2})?$/.test(videoData.language || "")) utterance.lang = videoData.language;
           window.speechSynthesis.speak(utterance);
         } else {
           showToast("Speech synthesis not supported in this browser.", "info");
@@ -845,7 +1110,7 @@ const UI = (() => {
     const cancelBtn = document.getElementById("vc-cancel-btn");
     if (!modal) return;
 
-    desc.textContent = message || "A diagram or animation explains this concept faster and clearer. Generate a video anyway?";
+    desc.textContent = message || "A diagram or animation may explain this concept more clearly. Create narrated slides anyway?";
     modal.style.display = "flex";
 
     proceedBtn.onclick = () => {
@@ -877,7 +1142,7 @@ const UI = (() => {
       pill.innerHTML = `
         <span class="comp-mastery-dot ${mastery >= 70 ? 'high' : (mastery >= 40 ? 'med' : '')}"></span>
         <span>${_escapeHtml(c.skill)}</span>
-        <span style="font-size:9px;color:var(--text3);text-transform:uppercase;">[${c.target_depth}]</span>
+        <span style="font-size:9px;color:var(--text3);text-transform:uppercase;">[${_escapeHtml(c.target_depth || "intermediate")}]</span>
         ${mastery !== null ? `<span style="color:var(--teal);font-weight:700;">${mastery}%</span>` : ""}
       `;
       ribbon.appendChild(pill);
@@ -888,11 +1153,22 @@ const UI = (() => {
     const wrap = document.createElement("div");
     wrap.className = "adaptive-eval-card";
 
-    const score = evalData.score ?? 7;
-    const strengthsHtml = (evalData.strengths || [])
+    const boundedScore = (value, fallback) => {
+      const number = Number(value);
+      return Number.isFinite(number) ? Math.max(0, Math.min(10, number)) : fallback;
+    };
+    const score = boundedScore(evalData.score, 7);
+    const correctness = boundedScore(evalData.correctness, 7);
+    const depth = boundedScore(evalData.depth, 6);
+    const reasoning = boundedScore(evalData.reasoning, 7);
+    const clarity = boundedScore(evalData.clarity, 7);
+    const communication = boundedScore(evalData.communication, 7);
+    const strengthsHtml = (Array.isArray(evalData.strengths) ? evalData.strengths : [])
+      .slice(0, 8)
       .map(s => `<li style="color:var(--green);margin-bottom:3px;">${_escapeHtml(s)}</li>`)
       .join("");
-    const gapsHtml = (evalData.gaps || [])
+    const gapsHtml = (Array.isArray(evalData.gaps) ? evalData.gaps : [])
+      .slice(0, 8)
       .map(g => `<li style="color:var(--red);margin-bottom:3px;">To improve: ${_escapeHtml(g)}</li>`)
       .join("");
 
@@ -907,23 +1183,23 @@ const UI = (() => {
       </div>
       <div class="eval-score-grid">
         <div class="eval-dim-box">
-          <div class="eval-dim-score">${evalData.correctness ?? 7}</div>
+          <div class="eval-dim-score">${correctness}</div>
           <div class="eval-dim-label">Correctness</div>
         </div>
         <div class="eval-dim-box">
-          <div class="eval-dim-score">${evalData.depth ?? 6}</div>
+          <div class="eval-dim-score">${depth}</div>
           <div class="eval-dim-label">Depth</div>
         </div>
         <div class="eval-dim-box">
-          <div class="eval-dim-score">${evalData.reasoning ?? 7}</div>
+          <div class="eval-dim-score">${reasoning}</div>
           <div class="eval-dim-label">Reasoning</div>
         </div>
         <div class="eval-dim-box">
-          <div class="eval-dim-score">${evalData.clarity ?? 7}</div>
+          <div class="eval-dim-score">${clarity}</div>
           <div class="eval-dim-label">Clarity</div>
         </div>
         <div class="eval-dim-box">
-          <div class="eval-dim-score">${evalData.communication ?? 7}</div>
+          <div class="eval-dim-score">${communication}</div>
           <div class="eval-dim-label">Comm</div>
         </div>
       </div>
@@ -936,7 +1212,7 @@ const UI = (() => {
     return wrap;
   }
 
-  function openRoadmapDayModal(dayData, onToggleProgress) {
+  function openRoadmapDayModal(dayData, onToggleProgress, onSubmitPractice, onSubmitQuiz, onScheduleDay) {
     const modal = document.getElementById("roadmap-resource-modal");
     const titleEl = document.getElementById("rrm-title");
     const bodyEl = document.getElementById("rrm-body");
@@ -945,27 +1221,33 @@ const UI = (() => {
     titleEl.textContent = `Day ${dayData.day_number}: ${dayData.topic}`;
     const resources = dayData.resources || [];
     const isDemo = CONFIG.MOCK_MODE || dayData.demo === true;
+    const quiz = dayData.assessment?.questions?.[0];
+    const quizAttempts = dayData.quiz_attempts || [];
+    const completion = dayData.completion || {};
 
     const resHtml = resources.map(r => {
       const resourceId = r.id || r.resource_id;
       const completed = r.progress?.status === "completed";
+      const resourceUrl = _safeExternalHttpUrl(r.canonical_url || r.url);
+      const linkMarkup = resourceUrl
+        ? `<a href="${_escapeHtml(resourceUrl)}" target="_blank" rel="noopener noreferrer" class="res-title-link">${_escapeHtml(r.title)}</a>`
+        : `<span class="res-title-link">${_escapeHtml(r.title)} (link unavailable)</span>`;
+      const actionMarkup = resourceUrl
+        ? `<a href="${_escapeHtml(resourceUrl)}" target="_blank" rel="noopener noreferrer" class="res-action-btn">Open resource</a>`
+        : `<span class="res-action-btn" aria-disabled="true">Link unavailable</span>`;
       return `
       <div class="verified-resource-card ${r.is_primary ? 'is-primary' : ''}">
         <div class="res-main-info">
           <div class="res-badges-row">
-            <span class="free-guarantee-badge">${isDemo ? "Demo sample" : "Pricing not verified"}</span>
+            ${isDemo ? '<span class="free-guarantee-badge">Demo sample</span>' : ''}
             ${r.is_primary ? '<span style="font-size:10px;font-weight:700;background:#edf4e9;color:var(--accent3);padding:2px 6px;border-radius:4px;">Recommended</span>' : ''}
             <span class="res-provider-tag">${_escapeHtml(r.provider || "Official Documentation")}</span>
           </div>
-          <a href="${_escapeHtml(r.canonical_url || r.url)}" target="_blank" rel="noopener noreferrer" class="res-title-link">
-            ${_escapeHtml(r.title)}
-          </a>
+          ${linkMarkup}
           <span style="font-size:11px;color:var(--text3);">About ${r.duration_minutes || 30} minutes · ${_escapeHtml(r.level || 'beginner')}</span>
         </div>
         <div>
-          <a href="${_escapeHtml(r.canonical_url || r.url)}" target="_blank" rel="noopener noreferrer" class="res-action-btn">
-            Open resource
-          </a>
+          ${actionMarkup}
           <button type="button" class="res-progress-btn" data-resource-id="${_escapeHtml(resourceId || "")}" data-status="${completed ? "in_progress" : "completed"}">
             ${completed ? "Mark not complete" : "Mark complete"}
           </button>
@@ -980,23 +1262,67 @@ const UI = (() => {
         <p style="color:var(--text2);font-size:13px;margin-top:2px;">${_escapeHtml(dayData.objective || "Master core concepts.")}</p>
       </div>
 
-      <h4 style="font-size:13px;color:var(--text);margin-bottom:0.5rem;text-transform:uppercase;letter-spacing:0.5px;">
-        ${isDemo ? "Sample learning resources" : "Suggested resources · pricing and availability not verified"} (${resources.length}):
-      </h4>
-      <div class="resource-list-wrap">
-        ${resHtml || '<p style="color:var(--text3);font-size:13px;">No resources listed.</p>'}
-      </div>
+      ${onScheduleDay ? `<form id="roadmap-schedule-form" style="display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin:0 0 1rem;padding:10px;border:1px solid var(--border);border-radius:10px;">
+        <label for="roadmap-scheduled-date" style="font-size:12px;color:var(--text2);">Study date</label>
+        <input id="roadmap-scheduled-date" type="date" value="${_escapeHtml(dayData.scheduled_date || "")}" style="padding:7px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--text);">
+        <button type="submit" class="res-progress-btn">Save date</button>
+        ${dayData.scheduled_date ? '<button type="button" id="roadmap-schedule-clear" class="res-progress-btn">Clear date</button>' : ""}
+      </form>` : ""}
+
+      ${resources.length ? `
+        <div style="margin-bottom:0.6rem;">
+          <strong style="font-size:13px;color:var(--text);">${isDemo ? "Sample resource" : "Best matching resource"}</strong>
+          ${!isDemo ? '<p style="font-size:11px;color:var(--text3);margin-top:3px;">Page reachability and pricing have not been checked; confirm before relying on the link.</p>' : ''}
+        </div>
+        <div class="resource-list-wrap">${resHtml}</div>
+      ` : `
+        <div class="resource-empty-state" role="status">
+          <strong>No closely matched resource found</strong>
+          <p>Use this day’s practice task and quiz; we won’t fill the list with unrelated links.</p>
+        </div>
+      `}
 
       ${dayData.practice_task ? `
         <div style="margin-top:1.25rem;background:var(--bg3);border:1px solid var(--border);border-radius:var(--r2);padding:1rem;">
           <strong style="color:var(--teal);font-size:13px;">Practice task</strong>
-          <p style="color:var(--text);font-size:13px;margin-top:4px;line-height:1.5;">${_escapeHtml(dayData.practice_task)}</p>
+          <p style="color:var(--text);font-size:13px;margin-top:4px;line-height:1.5;">${_escapeHtml(dayData.practice?.prompt || dayData.practice_task)}</p>
+          ${dayData.practice?.expected_evidence ? `<p style="color:var(--text2);font-size:12px;margin-top:8px;"><strong>Expected evidence:</strong> ${_escapeHtml(dayData.practice.expected_evidence)}</p>` : ""}
+          ${dayData.practice?.skill_tags?.length ? `<p style="color:var(--text3);font-size:11px;margin-top:6px;">Skills: ${dayData.practice.skill_tags.map(_escapeHtml).join(", ")} · ${_escapeHtml(dayData.practice.difficulty || "beginner")}</p>` : ""}
+          ${dayData.practice?.hints?.length ? `<details style="margin-top:8px;font-size:12px;"><summary style="cursor:pointer;color:var(--teal);">Show hints</summary><ul>${dayData.practice.hints.map(hint => `<li>${_escapeHtml(hint)}</li>`).join("")}</ul></details>` : ""}
+          ${dayData.practice?.rubric?.length ? `<div style="margin-top:8px;font-size:12px;color:var(--text2);"><strong>Review checklist</strong><ul>${dayData.practice.rubric.map(item => `<li>${_escapeHtml(item.criterion)}</li>`).join("")}</ul></div>` : ""}
+          <form id="roadmap-practice-form" style="margin-top:10px;">
+            <label for="roadmap-practice-submission" style="display:block;font-size:12px;color:var(--text2);margin-bottom:5px;">Your work or evidence</label>
+            <textarea id="roadmap-practice-submission" maxlength="20000" required rows="5" style="width:100%;resize:vertical;">${_escapeHtml(dayData.practice_attempts?.[dayData.practice_attempts.length - 1]?.submission_text || "")}</textarea>
+            <button type="submit" id="roadmap-practice-submit" class="res-progress-btn" style="margin-top:8px;">${isDemo ? "Save demo work" : "Get feedback"}</button>
+            <span style="font-size:11px;color:var(--text3);margin-left:8px;">${isDemo ? "Demo mode saves this work locally; it does not generate AI feedback." : "AI feedback is formative guidance; retry any time."}</span>
+          </form>
+          ${(dayData.practice_attempts || []).length ? `<div style="margin-top:12px;font-size:12px;color:var(--text2);"><strong>Attempts (${dayData.practice_attempts.length})</strong>${[...dayData.practice_attempts].reverse().map(attempt => `<details style="margin-top:6px;"><summary style="cursor:pointer;">Attempt ${attempt.attempt_number} · ${_escapeHtml(attempt.created_at || "saved")}</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere;">${_escapeHtml(attempt.submission_text)}</p>${attempt.feedback ? `<p><strong>Feedback:</strong> ${_escapeHtml(attempt.feedback)}</p>` : ""}</details>`).join("")}</div>` : ""}
+        </div>
+      ` : ""}
+
+      ${quiz ? `
+        <div style="margin-top:1rem;background:var(--bg3);border:1px solid var(--border);border-radius:var(--r2);padding:1rem;">
+          <strong style="color:var(--accent);font-size:13px;">Day quiz · version ${dayData.assessment.version}</strong>
+          <p style="color:var(--text);font-size:13px;margin-top:6px;line-height:1.5;">${_escapeHtml(quiz.prompt)}</p>
+          ${quiz.expected_evidence ? `<p style="color:var(--text2);font-size:12px;margin-top:6px;"><strong>Look for:</strong> ${_escapeHtml(quiz.expected_evidence)}</p>` : ""}
+          ${completion.completed ? '<p style="margin-top:8px;color:var(--accent3);font-weight:700;">Day completed: practice, required resource, and quiz evidence are present.</p>' : `
+            <div style="margin-top:8px;font-size:11px;color:var(--text2);">
+              Practice ${completion.practice_submitted ? "✓" : "○"} · Resource ${completion.required_resource_completed ? "✓" : "○"} · Quiz ${completion.quiz_passed ? "✓" : "○"}
+            </div>
+          `}
+          <form id="roadmap-quiz-form" data-version="${Number(dayData.assessment.version) || 1}" data-question-id="${_escapeHtml(quiz.id)}" style="margin-top:10px;">
+            <label for="roadmap-quiz-answer" style="display:block;font-size:12px;color:var(--text2);margin-bottom:5px;">Your answer</label>
+            <textarea id="roadmap-quiz-answer" maxlength="6000" required rows="4" style="width:100%;resize:vertical;"></textarea>
+            <button type="submit" id="roadmap-quiz-submit" class="res-progress-btn" style="margin-top:8px;">Submit answer</button>
+            <span style="font-size:11px;color:var(--text3);margin-left:8px;">Passing score: ${Number(dayData.assessment.pass_score) || 6}/10 · ${isDemo ? "Demo mode saves answers without grading." : "AI feedback is a study aid."}</span>
+          </form>
+          ${quizAttempts.length ? `<div style="margin-top:12px;font-size:12px;color:var(--text2);"><strong>Quiz attempts (${quizAttempts.length})</strong>${[...quizAttempts].reverse().map(attempt => `<details style="margin-top:6px;"><summary style="cursor:pointer;">Attempt ${attempt.attempt_number} · ${attempt.demo ? "not graded (demo)" : `${attempt.score}/10 · ${attempt.passed ? "passed" : "retry"}`}</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere;">${_escapeHtml(attempt.answer_text)}</p><p>${_escapeHtml(attempt.feedback)}</p></details>`).join("")}</div>` : ""}
         </div>
       ` : ""}
     `;
 
     modal.style.display = "flex";
-    bodyEl.querySelectorAll(".res-progress-btn").forEach(button => {
+    bodyEl.querySelectorAll(".res-progress-btn[data-resource-id]").forEach(button => {
       button.onclick = async () => {
         if (!onToggleProgress || !button.dataset.resourceId) return;
         const priorLabel = button.textContent;
@@ -1004,7 +1330,7 @@ const UI = (() => {
         button.textContent = "Saving...";
         try {
           const updatedDay = await onToggleProgress(button.dataset.resourceId, button.dataset.status);
-          if (updatedDay) openRoadmapDayModal(updatedDay, onToggleProgress);
+          if (updatedDay) openRoadmapDayModal(updatedDay, onToggleProgress, onSubmitPractice, onSubmitQuiz, onScheduleDay);
         } catch (error) {
           button.disabled = false;
           button.textContent = priorLabel;
@@ -1012,6 +1338,90 @@ const UI = (() => {
         }
       };
     });
+    const practiceForm = document.getElementById("roadmap-practice-form");
+    if (practiceForm) practiceForm.onsubmit = async event => {
+      event.preventDefault();
+      const textarea = document.getElementById("roadmap-practice-submission");
+      const button = document.getElementById("roadmap-practice-submit");
+      const submissionText = textarea?.value || "";
+      if (!onSubmitPractice || !submissionText.trim()) return;
+      button.disabled = true;
+      button.textContent = "Reviewing...";
+      try {
+        const updatedDay = await onSubmitPractice(submissionText);
+        if (updatedDay) {
+          const latest = updatedDay.practice_attempts?.[updatedDay.practice_attempts.length - 1];
+          showToast(latest?.status === "evaluated"
+            ? `Formative feedback ready (${latest.score}/10). Review it below and retry any time.`
+            : "Demo attempt saved; AI feedback is unavailable in demo mode.", "success");
+          openRoadmapDayModal(updatedDay, onToggleProgress, onSubmitPractice, onSubmitQuiz, onScheduleDay);
+        }
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = isDemo ? "Save demo work" : "Get feedback";
+        showToast(error.message || "Could not save practice attempt.", "error");
+      }
+    };
+    const quizForm = document.getElementById("roadmap-quiz-form");
+    if (quizForm) quizForm.onsubmit = async event => {
+      event.preventDefault();
+      const textarea = document.getElementById("roadmap-quiz-answer");
+      const button = document.getElementById("roadmap-quiz-submit");
+      const answerText = textarea?.value || "";
+      if (!onSubmitQuiz || !answerText.trim()) return;
+      button.disabled = true;
+      button.textContent = "Checking...";
+      try {
+        const updatedDay = await onSubmitQuiz({
+          quizVersion: Number(quizForm.dataset.version),
+          questionId: quizForm.dataset.questionId,
+          answerText,
+        });
+        if (updatedDay) {
+          const latest = updatedDay.quiz_attempts?.[updatedDay.quiz_attempts.length - 1];
+          showToast(latest?.demo ? "Answer saved in demo mode; it was not graded." :
+            (latest?.passed ? `Quiz passed: ${latest.score}/10.` : `Review the feedback and retry (${latest?.score ?? "?"}/10).`),
+            latest?.passed ? "success" : "info");
+          openRoadmapDayModal(updatedDay, onToggleProgress, onSubmitPractice, onSubmitQuiz, onScheduleDay);
+        }
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = "Submit answer";
+        showToast(error.message || "Could not submit quiz answer.", "error");
+      }
+    };
+    const scheduleForm = document.getElementById("roadmap-schedule-form");
+    if (scheduleForm) scheduleForm.onsubmit = async event => {
+      event.preventDefault();
+      const dateInput = document.getElementById("roadmap-scheduled-date");
+      const submit = scheduleForm.querySelector('button[type="submit"]');
+      if (!onScheduleDay || !dateInput?.value) return;
+      submit.disabled = true;
+      try {
+        const updatedDay = await onScheduleDay(dateInput.value);
+        if (updatedDay) {
+          showToast("Study date saved.", "success");
+          openRoadmapDayModal(updatedDay, onToggleProgress, onSubmitPractice, onSubmitQuiz, onScheduleDay);
+        }
+      } catch (error) {
+        submit.disabled = false;
+        showToast(error.message || "Could not schedule this day.", "error");
+      }
+    };
+    const clearSchedule = document.getElementById("roadmap-schedule-clear");
+    if (clearSchedule) clearSchedule.onclick = async () => {
+      clearSchedule.disabled = true;
+      try {
+        const updatedDay = await onScheduleDay(null);
+        if (updatedDay) {
+          showToast("Study date cleared.", "success");
+          openRoadmapDayModal(updatedDay, onToggleProgress, onSubmitPractice, onSubmitQuiz, onScheduleDay);
+        }
+      } catch (error) {
+        clearSchedule.disabled = false;
+        showToast(error.message || "Could not clear this study date.", "error");
+      }
+    };
     const closeBtn = document.getElementById("rrm-close-btn");
     if (closeBtn) closeBtn.onclick = () => modal.style.display = "none";
   }

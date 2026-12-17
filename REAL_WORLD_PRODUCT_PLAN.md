@@ -83,12 +83,109 @@ content.
 - Add automated regression coverage for ownership, data integrity, generation
   failures, learning completion, and cross-device restoration.
 
-## Current implementation boundary
+## Implementation status (2026-12-17)
 
-The repository currently contains a Flask/SQLite-or-PostgreSQL backend and a
-vanilla JavaScript frontend with account auth, chat, roadmap generation,
-structured concepts, visual job endpoints, and interview workflows. Several
-parts are prototypes: roadmap quiz/practice completion is not wired through,
-visual fallbacks are generic, browser speech is not a live voice agent, and the
-shared learner profile is not yet an end-to-end feature. Ship these as limited
-features until their complete workflows and ownership checks are in place.
+The repository contains a Flask backend, SQLite/PostgreSQL adapters, and a
+vanilla JavaScript client. The implementation now covers authenticated account
+and chat ownership, structured study sessions, saved concept progress, persisted
+roadmap practice and quiz attempts, completion rules, specialized visual
+templates with text alternatives, adaptive interview tracks, and resource
+matching that returns no result when relevance is weak. The student profile is
+opt-in and private; an authenticated JSON export and account deletion are
+available. Practice retries retain formative feedback, and students can assign
+or clear a date for a roadmap day. Visual jobs have a bounded per-process queue,
+expose failure states, and stale jobs are marked failed after restart. The UI
+describes generated narrated slides accurately and keeps resource pricing and
+availability unknown until those details are actually checked.
+
+Additional student workflow and trust improvements include a Home next action
+that prioritizes due recall or resumes the latest saved Study chat; editable,
+private learner goals; concept evidence details with saved self-rated recall;
+separate quiz and interview averages; bounded visual request options; response
+security headers and private API no-store behavior. SVG diagrams are sanitized
+before DOM insertion, external resource links require HTTP(S), and the visual
+viewer no longer loads the unused third-party Mermaid script. These controls
+reduce specific risks but are not a substitute for a deployment security review.
+
+These are repository-level implementation claims; automated and manual workflow
+checks are still required before release. The following production tasks require
+deployment configuration or real-user validation and are not complete in this
+codebase alone:
+
+- Configure and exercise database backup, restore, and migration recovery on
+  the actual production database. No production database or backup target is
+  configured in this repository.
+- Connect operational metrics, alerting, log retention, incident response, and
+  secret rotation to the deployment environment. The local health route checks
+  database readiness only.
+- Validate keyboard and screen-reader flows, mobile layouts, data retention,
+  and performance with representative student data and devices.
+- Define an explicit retention schedule for inactive accounts and uploaded or
+  interview material. Account deletion is available, but automatic retention
+  windows are not configured.
+- Validate persistence across a real second device and browser session. The
+  application supports server-side restoration, but that infrastructure path
+  must be exercised in the deployment environment.
+- Confirm exact page reachability, account requirements, region restrictions,
+  and pricing for learning links. The current verifier checks URL syntax and
+  publisher domain only.
+
+Do not describe the product as production-ready until these deployment checks
+and real student workflows pass.
+
+## Local release validation
+
+On Windows, from the repository root:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pytest -q
+npm.cmd run test:frontend
+```
+
+If `python` fails because `.venv\pyvenv.cfg` points to a missing WindowsApps
+Python, keep that environment intact and create a verification environment once
+Python 3.11 is installed:
+
+```powershell
+py -3.11 -m venv .venv-verify
+.\.venv-verify\Scripts\python.exe -m pip install -r requirements.txt pytest
+.\.venv-verify\Scripts\python.exe -m pytest -q
+```
+
+The current agent environment has this broken interpreter reference, so the
+backend suite and live Flask behavior have not yet been verified here.
+
+Then use a fresh account in the browser and complete this workflow against the
+running backend: confirm Home offers the first lesson for a new learner; after
+creating a saved Study chat, confirm it offers that exact latest chat; after a
+recall becomes due, confirm Home prioritizes review and starts a prompt for the
+due concept. Then create a Python roadmap; open Day 1 and Day 2 and confirm their
+topics and practice prompts differ; verify Day 1 has no PostgreSQL resource;
+schedule and clear a study date; submit practice work and review its feedback;
+retry the practice; submit a weak quiz answer and then a passing answer; confirm
+the day remains incomplete until all required evidence is present; switch chats
+and reload to verify progress restoration; enable the private profile and
+confirm its evidence counts; download the account export and confirm it contains
+the saved work but no password hash or login token. Use a second account to
+confirm it cannot read or change the first account's roadmap, profile, or export.
+
+Also complete a Study lesson from an uploaded excerpt. Verify the lesson shows
+the exact excerpt it used, records a recall answer and self-rating, schedules the
+next review, and gives feedback on that answer. Open **My progress** as a page,
+not a dialog; inspect the dated attempts and due/upcoming reviews. Turn profile
+consent off and confirm the evidence summary disappears while due reviews remain
+available. Export, clear assessment evidence, then verify the profile turns off
+and the lesson and roadmap content remains. Confirm the cleared answer, score,
+and recall rows are absent from the export. Do not wait for an artificial date
+advance in production; use the backend test fixture to verify due-date behavior.
+
+From **My progress**, add the goal "Build a Python portfolio app" with a target
+date. Edit its title and date, clear the date, pause it, resume it, then mark it
+complete. Add and delete a disposable second goal. Verify goals are still
+visible with analytics consent off, appear in the account export, and survive
+**Clear assessment evidence**.
+
+For production, run backup/restore and migration recovery against the selected
+database service, verify alert delivery and secret rotation, and test with the
+target mobile devices and assistive technologies before release.

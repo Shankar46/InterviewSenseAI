@@ -5,8 +5,26 @@ from backend.services.career.resource_verifier import verify_resource_url
 
 logger = logging.getLogger(__name__)
 
-# Curated repository of verified free, authoritative learning resources
-_VERIFIED_FREE_CATALOGUE = [
+_TOPIC_STOPWORDS = {
+    "a", "an", "the", "and", "or", "for", "to", "with", "from", "into", "in", "on", "of",
+    "set", "up", "create", "start", "run", "write", "build", "use", "learn", "basics",
+    "fundamentals", "introduction", "python", "developer", "programming",
+}
+
+# Curated repository of authoritative learning resources; access details are not live-verified.
+_CURATED_RESOURCE_CATALOGUE = [
+    {
+        "title": "Try Jupyter - Create and Run a Notebook",
+        "url": "https://docs.jupyter.org/en/stable/start/",
+        "provider": "Project Jupyter Documentation",
+        "resource_type": "interactive",
+        "cost": "unknown",
+        "level": "beginner",
+        "duration_minutes": 15,
+        "quality_score": 0.98,
+        "practical_score": 0.98,
+        "topic_tags": ["jupyter notebook", "notebook", "notebooks", "code cells", "kernel", "run python cell"],
+    },
     # Python
     {
         "title": "Python Official Tutorial — Functions and Flow Control",
@@ -18,6 +36,7 @@ _VERIFIED_FREE_CATALOGUE = [
         "duration_minutes": 25,
         "quality_score": 0.98,
         "practical_score": 0.90,
+        "topic_domains": ["python"],
         "topic_tags": ["python", "functions", "basics", "syntax", "flow control", "fundamentals"],
     },
     {
@@ -30,6 +49,7 @@ _VERIFIED_FREE_CATALOGUE = [
         "duration_minutes": 35,
         "quality_score": 0.98,
         "practical_score": 0.92,
+        "topic_domains": ["python"],
         "topic_tags": ["python", "data structures", "list", "dict", "set", "tuple"],
     },
     {
@@ -42,6 +62,7 @@ _VERIFIED_FREE_CATALOGUE = [
         "duration_minutes": 60,
         "quality_score": 0.95,
         "practical_score": 0.95,
+        "topic_domains": ["python"],
         "topic_tags": ["python", "programming", "algorithms", "projects", "fundamentals"],
     },
     # SQL & Databases
@@ -55,6 +76,7 @@ _VERIFIED_FREE_CATALOGUE = [
         "duration_minutes": 30,
         "quality_score": 0.96,
         "practical_score": 0.92,
+        "topic_domains": ["sql"],
         "topic_tags": ["sql", "postgresql", "database", "queries", "crud", "joins"],
     },
     {
@@ -67,6 +89,7 @@ _VERIFIED_FREE_CATALOGUE = [
         "duration_minutes": 45,
         "quality_score": 0.94,
         "practical_score": 0.96,
+        "topic_domains": ["sql"],
         "topic_tags": ["sql", "database", "analytics", "group by", "aggregations"],
     },
     # Algorithms & DSA
@@ -132,6 +155,30 @@ _VERIFIED_FREE_CATALOGUE = [
         "practical_score": 0.96,
         "topic_tags": ["docker", "containers", "devops", "deployment", "linux"],
     },
+    {
+        "title": "Scikit-learn User Guide",
+        "url": "https://scikit-learn.org/stable/user_guide.html",
+        "provider": "Scikit-learn",
+        "resource_type": "documentation",
+        "cost": "unknown",
+        "level": "intermediate",
+        "duration_minutes": 45,
+        "quality_score": 0.98,
+        "practical_score": 0.96,
+        "topic_tags": ["machine learning", "supervised learning", "classification", "regression", "model evaluation", "overfitting", "cross validation", "clustering", "pca"],
+    },
+    {
+        "title": "Google Machine Learning Crash Course",
+        "url": "https://developers.google.com/machine-learning/crash-course",
+        "provider": "Google for Developers",
+        "resource_type": "course",
+        "cost": "unknown",
+        "level": "beginner",
+        "duration_minutes": 60,
+        "quality_score": 0.96,
+        "practical_score": 0.94,
+        "topic_tags": ["machine learning", "supervised learning", "linear regression", "classification", "neural networks", "model evaluation", "gradient descent"],
+    },
 ]
 
 
@@ -145,10 +192,25 @@ def discover_free_resources(
     URL syntax and publisher domain are checked, but page availability and
     individual course pricing are not. Returned cost is therefore unknown.
     """
-    topic_keywords = [w.strip().lower() for w in topic.replace("-", " ").replace("/", " ").split() if len(w) > 2]
+    topic_keywords = [
+        w.strip().lower()
+        for w in topic.replace("-", " ").replace("/", " ").split()
+        if len(w) > 2 and w.strip().lower() not in _TOPIC_STOPWORDS
+    ]
+    if not topic_keywords:
+        return []
+    topic_text = f" {topic.lower().replace('-', ' ').replace('/', ' ')} "
     candidates = []
 
-    for entry in _VERIFIED_FREE_CATALOGUE:
+    for entry in _CURATED_RESOURCE_CATALOGUE:
+        # Generic terms such as "syntax" are shared by many subjects. A
+        # resource tagged for a particular language/domain must also match the
+        # student's stated domain before it can be recommended.
+        required_domains = entry.get("topic_domains", [])
+        if required_domains and not any(
+            f" {domain} " in topic_text for domain in required_domains
+        ):
+            continue
         # Step 1: Verification check
         ver_check = verify_resource_url(entry["url"])
         if not ver_check["valid"] or not ver_check.get("trusted_domain"):
@@ -191,8 +253,13 @@ def discover_free_resources(
             "provider": entry["provider"],
             "resource_type": entry["resource_type"],
             "cost": "unknown",
+            "availability_status": ver_check["availability_status"],
+            "validation_scope": ver_check["validation_scope"],
+            "last_checked": ver_check["last_checked"],
+            "free_claim_verified": ver_check["free_claim_verified"],
             "duration_minutes": entry["duration_minutes"],
             "level": entry["level"],
+            "topic_tags": entry.get("topic_tags", []),
             "score": rank_score,
             "_relevance": relevance,
             "is_primary": False,
@@ -202,7 +269,7 @@ def discover_free_resources(
     candidates.sort(key=lambda x: x["score"], reverse=True)
     # Require an actual topic match; quality alone must not produce unrelated
     # Python recommendations for an unsupported topic.
-    selected = [c for c in candidates if c["_relevance"] >= 0.15][:max_count]
+    selected = [c for c in candidates if c["_relevance"] >= 0.25][:max_count]
 
     # An empty result is more honest than a fabricated universal fallback.
     if not selected:

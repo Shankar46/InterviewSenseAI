@@ -50,6 +50,7 @@ def enrich_and_create_roadmap(
             duration_days=duration_days,
             dsa_track=dsa_track,
             api_key=api_key,
+            hours_per_day=hours_per_day,
         )
 
     # Step 2: Enrich each day
@@ -60,20 +61,48 @@ def enrich_and_create_roadmap(
 
         # Discover verified free resources
         try:
-            resources = discover_free_resources(topic, level=level, max_count=3)
+            # One high-confidence primary recommendation is easier to trust
+            # than a long list containing weak keyword matches.
+            resources = discover_free_resources(topic, level=level, max_count=1)
         except Exception as e:
             logger.warning("Resource discovery failed for %s: %s", topic, e)
             resources = []
 
-        objective = f"Master {topic}: {focus}"
-        practice_task = f"Implement a complete, tested exercise demonstrating {topic} in an isolated environment."
+        objective = p_day.get("outcome") or f"By the end of this lesson, explain and apply: {topic}."
+        practice_task = p_day.get("practice_task") or f"Complete one short exercise: {focus}"
+        quiz_question = p_day.get("quiz_question") or (
+            f"For {topic}, explain the core idea behind this task: {practice_task} "
+            "What result would show your approach worked?"
+        )
         assessment = {
-            "type": "quiz",
-            "question_count": 5,
-            "pass_score": 4,
+            "type": "short_answer",
+            "version": 1,
+            "question_count": 1,
+            "pass_score": 6,
+            "questions": [{
+                "id": f"day-{day_idx}-v1-q1",
+                "prompt": quiz_question,
+                "skill_tags": [topic],
+                "expected_evidence": objective,
+            }],
             "milestone": (day_idx % 7 == 0),
         }
-        completion_rule = "Review primary free resource, complete practice task, and pass the day quiz."
+        completion_rule = "Submit practice evidence, complete the recommended resource if one is provided, and pass the day quiz."
+        practice = {
+            "prompt": practice_task,
+            "skill_tags": [topic],
+            "difficulty": level,
+            "expected_evidence": objective,
+            "hints": [
+                "Break the task into one small step you can demonstrate.",
+                "Explain why your result meets the learning objective.",
+            ],
+            "rubric": [
+                {"criterion": "Addresses the practice prompt", "points": 1},
+                {"criterion": "Shows evidence of the learning objective", "points": 1},
+                {"criterion": "Explains the reasoning or result clearly", "points": 1},
+            ],
+        }
 
         enriched_days.append({
             "day": day_idx,
@@ -85,12 +114,13 @@ def enrich_and_create_roadmap(
             "practice_task": practice_task,
             "assessment": assessment,
             "completion_rule": completion_rule,
+            "content": {"practice": practice},
         })
 
     # Step 3: Persist roadmap and return
     config = {
         "cost_policy": "free_only",
-        "max_resources_per_topic": 3,
+        "max_resources_per_topic": 1,
         "hours_per_day": hours_per_day,
         "dsa_track": dsa_track,
     }

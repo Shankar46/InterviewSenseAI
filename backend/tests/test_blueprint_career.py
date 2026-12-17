@@ -1,8 +1,11 @@
 # backend/tests/test_blueprint_career.py
 import pytest
+from backend.career_assistant import _generate_plan
 from backend.services.career.resource_verifier import verify_resource_url
 from backend.services.career.resource_discovery import discover_free_resources
 from backend.services.career.roadmap_enrichment import enrich_and_create_roadmap, _build_default_plan
+from backend.db import get_connection
+from backend.repositories.resource_repository import upsert_learning_resource, _resource_conflicts_with_day_topic
 
 
 def test_resource_verifier_does_not_claim_free_or_available_without_page_checks():
@@ -22,6 +25,11 @@ def test_resource_verifier_does_not_claim_free_or_available_without_page_checks(
     assert v3["valid"]
     assert v3["cost_type"] == "unknown"
 
+    jupyter = verify_resource_url("https://docs.jupyter.org/en/stable/start/")
+    assert jupyter["valid"]
+    assert jupyter["trusted_domain"] is True
+    assert jupyter["cost_type"] == "unknown"
+
 
 def test_resource_verifier_flags_commercial_pages_without_guessing_page_price():
     bad1 = verify_resource_url("ftp://somewhere.com")
@@ -36,6 +44,21 @@ def test_resource_verifier_flags_commercial_pages_without_guessing_page_price():
     assert not bad3["valid"]
 
 
+@pytest.mark.parametrize("url", [
+    "javascript:alert(1)",
+    "https://user:password@docs.python.org/3/",
+    "http://localhost/admin",
+    "http://127.0.0.1:5000/api/health",
+    "http://[::1]/",
+    "https://docs.python.org:8443/3/",
+    "https://docs.python.org:80/3/",
+    "https://docs.python.org/3/\n@127.0.0.1",
+    "https://docs.python.org/" + "x" * 2050,
+])
+def test_resource_verifier_rejects_unsafe_or_unbounded_urls(url):
+    assert verify_resource_url(url)["valid"] is False
+
+
 def test_resource_discovery_ranking_and_primary_assignment():
     resources = discover_free_resources("Python Functions", level="beginner", max_count=3)
     assert len(resources) >= 1
@@ -47,6 +70,47 @@ def test_resource_discovery_ranking_and_primary_assignment():
         assert r["cost"] == "unknown"
         assert r["score"] > 0.0
     assert discover_free_resources("Quantum Blockchain", level="beginner") == []
+
+
+def test_resource_discovery_matches_notebook_setup_and_avoids_generic_language_false_positives():
+    notebook_resources = discover_free_resources("Set up a Python notebook", level="beginner")
+    assert notebook_resources
+    assert notebook_resources[0]["title"] == "Try Jupyter - Create and Run a Notebook"
+    assert notebook_resources[0]["is_primary"] is True
+
+    function_resources = discover_free_resources("Python Functions", level="beginner")
+    assert "Functions and Flow Control" in function_resources[0]["title"]
+    assert discover_free_resources("Python Developer", level="beginner") == []
+
+
+def test_python_syntax_does_not_recommend_postgresql_and_sql_gets_sql_resource():
+    python_resources = discover_free_resources("Python syntax basics", level="beginner", max_count=3)
+    sql_resources = discover_free_resources("SQL syntax basics", level="beginner", max_count=3)
+
+    assert len(python_resources) == 1
+    assert "Python Official Tutorial" in python_resources[0]["title"]
+    assert len(sql_resources) >= 1
+    assert "PostgreSQL Tutorial" in sql_resources[0]["title"]
+    assert sql_resources[0]["is_primary"] is True
+    assert python_resources[0]["availability_status"] == "unchecked"
+    assert python_resources[0]["cost"] == "unknown"
+    assert python_resources[0]["free_claim_verified"] is False
+
+
+def test_legacy_day_resource_filter_uses_the_roadmap_role_context():
+    sql_link = {
+        "canonical_url": "https://www.postgresql.org/docs/current/tutorial-sql.html",
+        "title": "PostgreSQL Tutorial — SQL Syntax and Queries",
+        "provider": "PostgreSQL Global Development Group",
+    }
+    python_link = {
+        "canonical_url": "https://docs.python.org/3/tutorial/",
+        "title": "Python Official Tutorial",
+        "provider": "Python Official Documentation",
+    }
+    topic = "Basic syntax and primitive data types"
+    assert _resource_conflicts_with_day_topic(sql_link, topic, "Python Developer")
+    assert not _resource_conflicts_with_day_topic(python_link, topic, "Python Developer")
 
 
 def test_roadmap_enrichment_creates_structured_days(make_user, monkeypatch):
@@ -76,9 +140,9 @@ def test_roadmap_enrichment_creates_structured_days(make_user, monkeypatch):
     assert "practice_task" in day1
     assert "assessment" in day1
     assert "resources" in day1
-    assert len(day1["resources"]) >= 1
-    assert day1["resources"][0]["is_primary"] is True
-    assert day1["resources"][0]["cost_type"] == "unknown"
+    # Generic "Backend Developer" doesn't identify a language or specific
+    # topic, so a resource would be an unsupported guess.
+    assert day1["resources"] == []
 
 
 def test_roadmap_enrichment_reuses_matching_career_chat_plan(monkeypatch):
@@ -179,6 +243,51 @@ def test_career_and_roadmap_api_flow(client, make_user, monkeypatch):
     day_data = day_res.get_json()
     assert day_data["day_number"] == 1
     assert len(day_data["resources"]) >= 1
+
+    # Simulate an older saved roadmap containing the unrelated SQL link from
+    # the reported Python Day 1 bug. Reads should sanitize it without needing
+    # the user to regenerate their roadmap.
+    with get_connection() as conn:
+        sql_resource = upsert_learning_resource(
+            "https://www.postgresql.org/docs/current/tutorial-sql.html",
+            "PostgreSQL Tutorial — SQL Syntax and Queries",
+            "PostgreSQL Global Development Group",
+            conn=conn,
+        )
+        conn.execute(
+            "INSERT INTO roadmap_day_resources (roadmap_day_id, resource_id, rank, is_primary) VALUES (?, ?, ?, ?)",
+            (day_data["id"], sql_resource["id"], 2, 0),
+        )
+    reread_day = client.get(f"/api/v1/roadmaps/{roadmap_id}/days/1", headers=headers).get_json()
+    assert len(reread_day["resources"]) == 1
+    assert "python.org" in reread_day["resources"][0]["canonical_url"]
+
+    day_two_res = client.get(f"/api/v1/roadmaps/{roadmap_id}/days/2", headers=headers)
+    assert day_two_res.status_code == 200
+    day_two = day_two_res.get_json()
+    assert day_two["day_number"] == 2
+    assert day_two["id"] != day_data["id"]
+    assert day_two["topic"] != day_data["topic"]
+    assert day_two["practice_task"] != day_data["practice_task"]
+
+    scheduled = client.patch(
+        f"/api/v1/roadmaps/{roadmap_id}/days/2/schedule",
+        json={"scheduled_date": "2026-12-20"},
+        headers=headers,
+    )
+    assert scheduled.status_code == 200
+    assert scheduled.get_json()["scheduled_date"] == "2026-12-20"
+    assert client.get(f"/api/v1/roadmaps/{roadmap_id}/days/2", headers=headers).get_json()["scheduled_date"] == "2026-12-20"
+    assert client.patch(
+        f"/api/v1/roadmaps/{roadmap_id}/days/2/schedule",
+        json={"scheduled_date": "not-a-date"},
+        headers=headers,
+    ).status_code == 400
+    assert client.patch(
+        f"/api/v1/roadmaps/{roadmap_id}/days/2/schedule",
+        json={"scheduled_date": None},
+        headers=headers,
+    ).get_json()["scheduled_date"] is None
     resource_id = day_data["resources"][0]["id"]
     day_id = day_data["id"]
 
@@ -217,3 +326,20 @@ def test_roadmap_api_rejects_invalid_duration(client, make_user):
 
     assert response.status_code == 400
     assert response.get_json()["error"]["code"] == "INVALID_INPUT"
+
+
+def test_machine_learning_plan_is_split_into_ordered_lessons():
+    plan = _generate_plan("Machine Learning", "beginner", 14, False)
+    topics = [day["topic"] for day in plan]
+    assert topics[0] == "Set up a Python notebook"
+    assert topics.index("NumPy arrays and shapes") < topics.index("Load a dataset with pandas")
+    assert topics.index("Load a dataset with pandas") < topics.index("Split data for training and evaluation")
+    assert topics.index("Split data for training and evaluation") < topics.index("Build a mean baseline regressor")
+    assert all(day["practice_task"] and day["outcome"] for day in plan)
+
+
+def test_python_plan_does_not_bundle_oop_with_python_basics():
+    plan = _generate_plan("Python foundations", "beginner", 20, False)
+    assert plan[0]["topic"] == "Run a Python script"
+    oop_day = next(index for index, day in enumerate(plan) if day["topic"] == "Define a class and create an object")
+    assert oop_day > 10

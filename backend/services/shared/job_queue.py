@@ -1,6 +1,8 @@
 # backend/services/shared/job_queue.py
 import concurrent.futures
 import logging
+import os
+import threading
 import threading
 import time
 import uuid
@@ -18,6 +20,12 @@ logger = logging.getLogger(__name__)
 
 _executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="VisualJobWorker")
 _video_provider = NarratedExplainerVideoProvider()
+_MAX_OUTSTANDING_JOBS = max(4, int(os.getenv("VISUAL_MAX_OUTSTANDING_JOBS", "20")))
+_job_slots = threading.BoundedSemaphore(_MAX_OUTSTANDING_JOBS)
+
+
+class VisualQueueFull(Exception):
+    """Raised when the bounded visual worker queue has no capacity."""
 
 
 def enqueue_visual_job(
@@ -33,18 +41,25 @@ def enqueue_visual_job(
     concept_id = concept["concept_id"]
     job_id = f"visualjob_{uuid.uuid4().hex[:12]}"
 
-    job = visual_repository.create_visual_job(
-        job_id=job_id,
-        user_id=user_id,
-        concept_id=concept_id,
-        visual_format=visual_format,
-        provider="internal",
-        options=options or {},
-    )
+    if not _job_slots.acquire(blocking=False):
+        raise VisualQueueFull("Visual generation is busy; retry shortly.")
 
-    # Submit to worker pool
-    _executor.submit(_process_visual_job, job_id, user_id, concept, visual_format, options or {})
-    return job
+    try:
+        job = visual_repository.create_visual_job(
+            job_id=job_id,
+            user_id=user_id,
+            concept_id=concept_id,
+            visual_format=visual_format,
+            provider="internal",
+            options=options or {},
+        )
+        # Release only when the running or queued future finishes.
+        future = _executor.submit(_process_visual_job, job_id, user_id, concept, visual_format, options or {})
+        future.add_done_callback(lambda _future: _job_slots.release())
+        return job
+    except Exception:
+        _job_slots.release()
+        raise
 
 
 def _process_visual_job(
@@ -119,5 +134,5 @@ def _process_visual_job(
     except Exception as exc:
         logger.exception("Failed to execute visual job %s: %s", job_id, exc)
         visual_repository.update_visual_job(
-            job_id, status="failed", progress=0, stage="failed", error_code=str(exc)
+            job_id, status="failed", progress=0, stage="failed", error_code="GENERATION_FAILED"
         )

@@ -149,6 +149,7 @@ def create_interview():
         resume_text=resume_text,
         domain=domain,
         difficulty=difficulty,
+        round_type=round_type,
     )
     initial_q = _adaptive_engine.get_initial_question(competencies)
     initial_q = _generate_contextual_question(
@@ -193,6 +194,12 @@ def create_interview():
         "competencies": saved_competencies,
         "current_question": initial_q,
     }), 201
+
+
+@interview_v1_bp.route("/history", methods=["GET"])
+@login_required
+def get_interview_history():
+    return jsonify(competency_repository.get_user_interview_history(request.user["user_id"])), 200
 
 
 @interview_v1_bp.route("/<interview_id>", methods=["GET"])

@@ -71,7 +71,7 @@ class _PostgresConnection:
             flags=re.IGNORECASE,
         )
         query = re.sub(
-            r"\b(created_at|updated_at|expires_at|asked_at|access_verified_at|completed_at)\s+TEXT\b",
+            r"\b(created_at|updated_at|expires_at|asked_at|access_verified_at|completed_at|next_due_at)\s+TEXT\b",
             r"\1 TIMESTAMPTZ",
             query,
             flags=re.IGNORECASE,
@@ -294,6 +294,28 @@ def init_db():
                 PRIMARY KEY (user_id, usage_date)
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS learner_profile_preferences (
+                user_id INTEGER PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+                evidence_profile_enabled INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS student_learning_goals (
+                id              TEXT PRIMARY KEY,
+                user_id         INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+                title           TEXT NOT NULL,
+                target_date     TEXT,
+                status          TEXT NOT NULL DEFAULT 'active',
+                created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+                CHECK (status IN ('active', 'paused', 'completed'))
+            )
+        """)
+
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_student_learning_goals_user_status ON student_learning_goals(user_id, status)")
 
         # ── Indexes ──────────────────────────────────────────
         # The original schema relied on primary keys only. Every lookup by
@@ -464,6 +486,7 @@ def _migrate_blueprint(conn):
             subject         TEXT NOT NULL DEFAULT '',
             mode            TEXT NOT NULL DEFAULT '10 Marks',
             notes           TEXT NOT NULL DEFAULT '',
+            source_text     TEXT NOT NULL DEFAULT '',
             status          TEXT NOT NULL DEFAULT 'completed',
             created_at      TEXT NOT NULL DEFAULT (datetime('now'))
         );
@@ -486,6 +509,17 @@ def _migrate_blueprint(conn):
             mastery_score   REAL DEFAULT 0.0,
             updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
             UNIQUE (user_id, concept_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS concept_review_attempts (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id         INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            concept_id      TEXT NOT NULL REFERENCES learning_concepts(id) ON DELETE CASCADE,
+            answer_text     TEXT NOT NULL,
+            recall_rating   TEXT NOT NULL CHECK (recall_rating IN ('again', 'hard', 'easy')),
+            interval_days   INTEGER NOT NULL,
+            next_due_at     TIMESTAMPTZ NOT NULL,
+            created_at      TEXT NOT NULL DEFAULT (datetime('now'))
         );
 
         CREATE TABLE IF NOT EXISTS visual_assets (
@@ -581,6 +615,7 @@ def _migrate_blueprint(conn):
             id                  TEXT PRIMARY KEY,
             roadmap_id          TEXT NOT NULL REFERENCES roadmaps(id) ON DELETE CASCADE,
             day_number          INTEGER NOT NULL,
+            scheduled_date      TEXT,
             topic               TEXT NOT NULL,
             objective           TEXT NOT NULL DEFAULT '',
             estimated_minutes   INTEGER NOT NULL DEFAULT 90,
@@ -596,14 +631,14 @@ def _migrate_blueprint(conn):
             title               TEXT NOT NULL,
             provider            TEXT NOT NULL,
             resource_type       TEXT NOT NULL DEFAULT 'documentation',
-            cost_type           TEXT NOT NULL DEFAULT 'free',
-            availability_status TEXT NOT NULL DEFAULT 'available',
+            cost_type           TEXT NOT NULL DEFAULT 'unknown',
+            availability_status TEXT NOT NULL DEFAULT 'unchecked',
             level               TEXT NOT NULL DEFAULT 'beginner',
             duration_minutes    INTEGER NOT NULL DEFAULT 30,
             quality_score       REAL NOT NULL DEFAULT 0.8,
             topic_tags          TEXT NOT NULL DEFAULT '[]',
             metadata_json       TEXT NOT NULL DEFAULT '{}',
-            access_verified_at  TEXT NOT NULL DEFAULT (datetime('now'))
+            access_verified_at  TEXT
         );
 
         CREATE TABLE IF NOT EXISTS roadmap_day_resources (
@@ -625,10 +660,35 @@ def _migrate_blueprint(conn):
             UNIQUE (user_id, resource_id, roadmap_day_id)
         );
 
+        CREATE TABLE IF NOT EXISTS roadmap_practice_attempts (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id         INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            roadmap_day_id  TEXT NOT NULL REFERENCES roadmap_days(id) ON DELETE CASCADE,
+            submission_text TEXT NOT NULL,
+            feedback        TEXT NOT NULL DEFAULT '',
+            score           INTEGER,
+            evaluation_status TEXT NOT NULL DEFAULT 'legacy_ungraded',
+            created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS roadmap_quiz_attempts (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id         INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            roadmap_day_id  TEXT NOT NULL REFERENCES roadmap_days(id) ON DELETE CASCADE,
+            quiz_version    INTEGER NOT NULL,
+            question_id     TEXT NOT NULL,
+            answer_text     TEXT NOT NULL,
+            feedback        TEXT NOT NULL,
+            score           INTEGER NOT NULL CHECK (score >= 0 AND score <= 10),
+            passed          INTEGER NOT NULL DEFAULT 0,
+            created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
         CREATE INDEX IF NOT EXISTS idx_learning_sessions_user     ON learning_sessions(user_id);
         CREATE INDEX IF NOT EXISTS idx_learning_sessions_chat     ON learning_sessions(chat_id);
         CREATE INDEX IF NOT EXISTS idx_learning_concepts_session  ON learning_concepts(session_id);
         CREATE INDEX IF NOT EXISTS idx_concept_progress_user      ON concept_progress(user_id, concept_id);
+        CREATE INDEX IF NOT EXISTS idx_concept_review_user_due ON concept_review_attempts(user_id, next_due_at);
         CREATE INDEX IF NOT EXISTS idx_visual_assets_concept      ON visual_assets(concept_id);
         CREATE INDEX IF NOT EXISTS idx_visual_jobs_user           ON visual_jobs(user_id);
         CREATE INDEX IF NOT EXISTS idx_visual_jobs_status         ON visual_jobs(status);
@@ -639,7 +699,36 @@ def _migrate_blueprint(conn):
         CREATE INDEX IF NOT EXISTS idx_roadmap_days_roadmap       ON roadmap_days(roadmap_id);
         CREATE INDEX IF NOT EXISTS idx_resources_url              ON learning_resources(canonical_url);
         CREATE INDEX IF NOT EXISTS idx_resource_progress_user     ON resource_progress(user_id);
+        CREATE INDEX IF NOT EXISTS idx_practice_attempts_user_day ON roadmap_practice_attempts(user_id, roadmap_day_id, id);
+        CREATE INDEX IF NOT EXISTS idx_roadmap_quiz_attempts_user_day ON roadmap_quiz_attempts(user_id, roadmap_day_id, id);
     """)
+
+    # Add evaluation columns to pre-existing practice attempt tables.
+    if USE_POSTGRES:
+        conn.execute("ALTER TABLE learning_sessions ADD COLUMN IF NOT EXISTS source_text TEXT NOT NULL DEFAULT ''")
+    else:
+        learning_columns = {row[1] for row in conn.execute("PRAGMA table_info(learning_sessions)").fetchall()}
+        if "source_text" not in learning_columns:
+            conn.execute("ALTER TABLE learning_sessions ADD COLUMN source_text TEXT NOT NULL DEFAULT ''")
+
+    if USE_POSTGRES:
+        conn.execute("ALTER TABLE roadmap_practice_attempts ADD COLUMN IF NOT EXISTS feedback TEXT NOT NULL DEFAULT ''")
+        conn.execute("ALTER TABLE roadmap_practice_attempts ADD COLUMN IF NOT EXISTS score INTEGER")
+        conn.execute("ALTER TABLE roadmap_practice_attempts ADD COLUMN IF NOT EXISTS evaluation_status TEXT NOT NULL DEFAULT 'legacy_ungraded'")
+        conn.execute("ALTER TABLE roadmap_days ADD COLUMN IF NOT EXISTS scheduled_date TEXT")
+    else:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(roadmap_practice_attempts)").fetchall()}
+        additions = {
+            "feedback": "ALTER TABLE roadmap_practice_attempts ADD COLUMN feedback TEXT NOT NULL DEFAULT ''",
+            "score": "ALTER TABLE roadmap_practice_attempts ADD COLUMN score INTEGER",
+            "evaluation_status": "ALTER TABLE roadmap_practice_attempts ADD COLUMN evaluation_status TEXT NOT NULL DEFAULT 'legacy_ungraded'",
+        }
+        for column, statement in additions.items():
+            if column not in existing:
+                conn.execute(statement)
+        day_columns = {row[1] for row in conn.execute("PRAGMA table_info(roadmap_days)").fetchall()}
+        if "scheduled_date" not in day_columns:
+            conn.execute("ALTER TABLE roadmap_days ADD COLUMN scheduled_date TEXT")
 
 
 
@@ -723,6 +812,7 @@ def _delete_chat_rows(conn, chat_id: str) -> None:
     for table in ("interview_question_events", "interview_skill_scores",
                   "interview_competencies", "interview_profiles"):
         conn.execute(f"DELETE FROM {table} WHERE interview_id = ?", (chat_id,))
+    conn.execute("DELETE FROM learning_sessions WHERE chat_id = ?", (chat_id,))
     for table in ("course_sessions", "progress", "notifications", "messages",
                   "interview_qa", "interview_sessions", "user_chats"):
         conn.execute(f"DELETE FROM {table} WHERE chat_id = ?", (chat_id,))

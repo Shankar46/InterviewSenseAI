@@ -27,35 +27,41 @@ def test_research_prompt_infers_next_step_without_inventing_sources():
     assert "Do not generate a complete ready-to-submit research paper" in prompt
 
 
-def test_exam_notes_explain_concepts_before_recall_points():
-    for mode in ("2 Marks", "5 Marks", "10 Marks"):
-        prompt = get_prompt(
-            task="notes",
-            topic="Explain how a concept works",
-            mode=mode,
-        )
+def test_study_notes_use_the_explanation_first_style_without_hidden_exam_format():
+    prompt = get_prompt(
+        task="notes",
+        topic="Explain how a concept works",
+        mode="Explain",
+    )
 
-        assert "Begin with an intuitive explanation of what problem the concept solves" in prompt
-        assert "Explain how and why the parts relate" in prompt
-        assert "Never substitute recall points for the explanation" in prompt
+    assert "Clear academic explainer and study-note writer" in prompt
+    assert "Start with a plain-language explanation" in prompt
+    assert "include one concrete example when useful" in prompt
+    assert "Do not force an exam-mark format unless the student explicitly asks" in prompt
+    assert "Target length: 600" not in prompt
 
-    two_mark_prompt = get_prompt(task="notes", topic="Explain a concept", mode="2 Marks")
-    assert "one concrete example or use" in two_mark_prompt
+    legacy_explainer = get_prompt(task="explainer", topic="Explain how a concept works")
+    assert "Clear academic explainer and study-note writer" in legacy_explainer
 
-    five_mark_prompt = get_prompt(task="notes", topic="Explain a concept", mode="5 Marks")
-    assert "One brief worked example" in five_mark_prompt
 
-    ten_mark_prompt = get_prompt(task="notes", topic="Explain a concept", mode="10 Marks")
-    assert "## Intuition and the Problem It Solves" in ten_mark_prompt
-    assert "## Worked Example" in ten_mark_prompt
-    assert "## Exam Recap" in ten_mark_prompt
+def test_explicit_exam_mark_request_keeps_its_requested_answer_length():
+    prompt = get_prompt(
+        task="notes",
+        topic="Explain binary search as a 5-mark answer",
+        mode="Explain",
+    )
+
+    assert "Generate ONLY a medium university exam answer worth 5 marks" in prompt
+    assert "One brief worked example" in prompt
+    assert "worth 2 marks" not in prompt
+    assert "worth 10 marks" not in prompt
 
 
 def test_study_plan_request_is_not_forced_into_exam_answer_format():
     prompt = get_prompt(
         task="notes",
         topic="Create a revision plan from my syllabus",
-        mode="10 Marks",
+        mode="Explain",
     )
 
     assert "If the student asks for a quiz, revision plan, or help organizing notes" in prompt

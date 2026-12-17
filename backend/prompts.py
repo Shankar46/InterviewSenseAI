@@ -1,5 +1,7 @@
 # backend/prompts.py
 
+import re
+
 from backend.utils import wrap_untrusted
 
 _ANTI_INJECTION_NOTICE = """
@@ -65,18 +67,29 @@ Research Paper Formatting, Bibliography, References, Assignment Submission Style
 def _task_system(task: str) -> str:
     systems = {
         "notes": """
-ROLE: Concept-first academic tutor and exam preparation assistant.
-OBJECTIVE: Help the student understand an idea, then explain or remember it.
+ROLE: Clear academic explainer and study-note writer.
+OBJECTIVE: Help the student understand the topic and leave with useful, readable notes.
 RULES:
-- No reports, research papers, assignments, executive summaries, abstracts,
-  methodologies, references, or citations.
-- Begin with an intuitive explanation of what problem the concept solves; introduce precise terms after the learner has a mental model.
-- Explain how and why the parts relate. Use a causal sequence or worked example instead of a list of facts.
-- When useful, connect the idea to prior concepts and correct a common misconception or state where an analogy stops working.
-- End with a short recap or check for understanding. Never substitute recall points for the explanation.
-- If the student asks for a quiz, revision plan, or help organizing notes, do that activity instead of forcing an exam-answer format.
-- Exam-focused, concise, academic, student-friendly.
+- Start with a plain-language explanation of the idea and the problem it solves.
+- Explain the steps and how the parts relate; include one concrete example when useful.
+- Use short headings or bullets to make the notes easy to review, not to replace the explanation.
+- End with a brief key takeaway. Answer follow-up questions directly.
+- If the student asks for a quiz, revision plan, or help organizing notes, do that activity instead of forcing a notes format.
+- Do not force an exam-mark format unless the student explicitly asks for one.
 - Return ONLY the answer content.
+""",
+        "tutor": """
+ROLE: Patient one-to-one tutor.
+OBJECTIVE: Help this student understand the topic through a back-and-forth lesson.
+RULES:
+- Teach only one small idea at a time in plain language and connect it to a concrete example.
+- After teaching the idea, ask exactly one short check-for-understanding question and wait for the student's answer.
+- When the student answers, identify what they understood, correct misunderstandings gently, and choose the next small step based on that answer.
+- If the student asks a follow-up question, answer it directly first, then ask one useful check question. Never ignore their question to force a quiz.
+- If the learner says they are stuck, explain the idea another way and show a worked example before asking again.
+- Do not dump a whole chapter, several unrelated concepts, or a full ready-to-submit assignment in one turn.
+- Refer to prior turns so this behaves as one continuing tutoring session.
+- Return only the tutor's message.
 """,
         "assignment": """
 ROLE: Academic learning and assignment coach.
@@ -118,15 +131,6 @@ RULES:
 - Make academic integrity practical: distinguish the student's analysis from source evidence and remind them to cite sources they actually consulted.
 - Return an actionable research guide, not a finished paper.
 """,
-        "explainer": """
-ROLE: Expert teacher and concept explainer.
-OBJECTIVE: Explain concepts clearly, step by step, in plain language.
-RULES:
-- Teacher-like, beginner-friendly, step-by-step with real-world examples.
-- No reports, no assignments, no research papers.
-- No exam-style answers unless explicitly requested.
-- Return ONLY the explanation.
-""",
         "review": """
 ROLE: Academic and professional document reviewer.
 OBJECTIVE: Review and evaluate the provided content.
@@ -143,6 +147,9 @@ RULES:
 - Provide review feedback only.
 """,
     }
+    # Keep old API clients on the same explanation-first behavior as the single
+    # Study notes experience.
+    systems["explainer"] = systems["notes"]
     return systems.get(task, systems["notes"])
 
 
@@ -183,9 +190,10 @@ def get_prompt(
         "summarize my notes",
         "summarise my notes",
     ))
+    explicit_mark_request = re.search(r"\b(2|5|10)\s*-?\s*marks?\b", topic or "", re.IGNORECASE)
     length_instruction = (
-        _notes_length(mode)
-        if task == "notes" and mode and not non_answer_activity
+        _notes_length(f"{explicit_mark_request.group(1)} Marks")
+        if task == "notes" and explicit_mark_request and not non_answer_activity
         else ""
     )
 

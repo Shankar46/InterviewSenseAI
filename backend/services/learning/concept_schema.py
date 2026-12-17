@@ -50,12 +50,12 @@ class LearningSessionSchema(BaseModel):
 
 
 class VisualRequestOptions(BaseModel):
-    duration_seconds: int = 90
+    duration_seconds: int = Field(default=90, ge=30, le=180)
     voiceover: bool = True
     captions: bool = True
-    language: str = "en"
-    diagram_type: Optional[str] = None  # e.g. "flowchart", "mindmap", "stateDiagram"
-    animation_type: Optional[str] = None
+    language: str = Field(default="en", pattern=r"^[a-z]{2}(?:-[A-Z]{2})?$", max_length=5)
+    diagram_type: Optional[Literal["concept_map", "flowchart", "comparison", "mindmap"]] = None
+    animation_type: Optional[Literal["step_process", "binary_search"]] = None
 
 
 class VisualRequest(BaseModel):
@@ -66,4 +66,41 @@ class VisualRequest(BaseModel):
 
 class ConceptProgressUpdate(BaseModel):
     status: Literal["not_started", "in_progress", "completed"] = "completed"
-    mastery_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+
+class ConceptReviewSubmit(BaseModel):
+    answer_text: str = Field(min_length=8, max_length=4000)
+    recall_rating: Literal["again", "hard", "easy"]
+
+
+class StudentGoalCreate(BaseModel):
+    title: str = Field(min_length=3, max_length=160)
+    target_date: Optional[str] = Field(default=None, max_length=10)
+
+    @field_validator("target_date")
+    @classmethod
+    def _valid_target_date(cls, value):
+        if value is not None:
+            from datetime import date
+            try:
+                date.fromisoformat(value)
+            except ValueError as exc:
+                raise ValueError("target_date must use YYYY-MM-DD format") from exc
+        return value
+
+
+class StudentGoalUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=3, max_length=160)
+    target_date: Optional[str] = Field(default=None, max_length=10)
+    status: Optional[Literal["active", "paused", "completed"]] = None
+
+    @field_validator("target_date")
+    @classmethod
+    def _valid_target_date(cls, value):
+        if value is not None:
+            from datetime import date
+            try:
+                date.fromisoformat(value)
+            except ValueError as exc:
+                raise ValueError("target_date must use YYYY-MM-DD format") from exc
+        return value

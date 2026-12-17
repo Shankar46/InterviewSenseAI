@@ -1,8 +1,10 @@
 # backend/api/resource_routes.py
 import logging
+from datetime import datetime
 from flask import Blueprint, jsonify, request
 
 from backend.auth import check_chat_auth, login_required
+from backend.generator import evaluate_practice_submission, evaluate_quiz_answer
 from backend.repositories import resource_repository
 from backend.services.career.resource_verifier import verify_resource_url
 from backend.services.career.roadmap_enrichment import enrich_and_create_roadmap
@@ -164,3 +166,138 @@ def update_progress(roadmap_id):
         status=status,
     )
     return jsonify(prog), 200
+
+
+@resource_bp.route("/roadmaps/<roadmap_id>/days/<int:day>/practice-attempts", methods=["POST"])
+@login_required
+@rate_limit(10, 60, scope="generate")
+@shared_key_daily_quota(lazy=True)
+def submit_practice_attempt(roadmap_id, day):
+    user_id = request.user["user_id"]
+    roadmap = resource_repository.get_roadmap(roadmap_id, user_id=user_id)
+    if not roadmap:
+        return jsonify({"error": {"code": "NOT_FOUND", "message": "Roadmap not found or access denied"}}), 404
+
+    day_data = next((item for item in roadmap.get("days", []) if item.get("day_number") == day), None)
+    if not day_data:
+        return jsonify({"error": {"code": "NOT_FOUND", "message": "Roadmap day not found"}}), 404
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": {"code": "INVALID_INPUT", "message": "Request body must be a JSON object."}}), 400
+    submission_value = data.get("submission_text")
+    if not isinstance(submission_value, str):
+        return jsonify({"error": {"code": "INVALID_INPUT", "message": "submission_text must be text."}}), 400
+    submission_text = submission_value.strip()
+    if not submission_text:
+        return jsonify({"error": {"code": "INVALID_INPUT", "message": "Write your practice evidence before submitting."}}), 400
+    if len(submission_text) > 20_000:
+        return jsonify({"error": {"code": "INVALID_INPUT", "message": "Practice submissions must be under 20,000 characters."}}), 400
+    if not day_data.get("practice_task"):
+        return jsonify({"error": {"code": "PRACTICE_UNAVAILABLE", "message": "This roadmap day has no practice task."}}), 409
+
+    practice = day_data.get("practice") or {}
+    feedback, score = evaluate_practice_submission(
+        topic=day_data.get("topic", ""),
+        task=practice.get("prompt") or day_data.get("practice_task", ""),
+        submission=submission_text,
+        expected_evidence=practice.get("expected_evidence") or day_data.get("objective", ""),
+        rubric=practice.get("rubric") or [],
+        api_key=request.headers.get("X-Groq-API-Key"),
+    )
+    attempt = resource_repository.create_practice_attempt(
+        user_id=user_id,
+        roadmap_day_id=day_data["id"],
+        submission_text=submission_text,
+        feedback=feedback,
+        score=score,
+    )
+    return jsonify({"attempt": attempt, "status": "evaluated"}), 201
+
+
+@resource_bp.route("/roadmaps/<roadmap_id>/days/<int:day>/schedule", methods=["PATCH"])
+@login_required
+@rate_limit(30, 60, scope="account")
+def schedule_roadmap_day(roadmap_id, day):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": {"code": "INVALID_INPUT", "message": "Request body must be a JSON object."}}), 400
+    scheduled_date = data.get("scheduled_date")
+    if scheduled_date is not None:
+        if not isinstance(scheduled_date, str):
+            return jsonify({"error": {"code": "INVALID_INPUT", "message": "scheduled_date must be an ISO date or null."}}), 400
+        try:
+            datetime.strptime(scheduled_date, "%Y-%m-%d")
+        except ValueError:
+            return jsonify({"error": {"code": "INVALID_INPUT", "message": "scheduled_date must use YYYY-MM-DD."}}), 400
+    updated = resource_repository.update_roadmap_day_schedule(
+        roadmap_id, day, request.user["user_id"], scheduled_date,
+    )
+    if not updated:
+        return jsonify({"error": {"code": "NOT_FOUND", "message": "Roadmap day not found or access denied."}}), 404
+    return jsonify(updated), 200
+
+
+@resource_bp.route("/roadmaps/<roadmap_id>/days/<int:day>/quiz-attempts", methods=["POST"])
+@login_required
+@rate_limit(10, 60, scope="generate")
+@shared_key_daily_quota(lazy=True)
+def submit_quiz_attempt(roadmap_id, day):
+    user_id = request.user["user_id"]
+    roadmap = resource_repository.get_roadmap(roadmap_id, user_id=user_id)
+    if not roadmap:
+        return jsonify({"error": {"code": "NOT_FOUND", "message": "Roadmap not found or access denied"}}), 404
+
+    day_data = next((item for item in roadmap.get("days", []) if item.get("day_number") == day), None)
+    if not day_data:
+        return jsonify({"error": {"code": "NOT_FOUND", "message": "Roadmap day not found"}}), 404
+    assessment = day_data.get("assessment") or {}
+    questions = assessment.get("questions") or []
+    if not questions or assessment.get("type") != "short_answer":
+        return jsonify({"error": {"code": "QUIZ_UNAVAILABLE", "message": "This roadmap day has no supported quiz."}}), 409
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": {"code": "INVALID_INPUT", "message": "Request body must be a JSON object."}}), 400
+    quiz_version = data.get("quiz_version")
+    question_id = data.get("question_id")
+    answer_value = data.get("answer_text")
+    if isinstance(quiz_version, bool) or not isinstance(quiz_version, int):
+        return jsonify({"error": {"code": "INVALID_INPUT", "message": "quiz_version must be an integer."}}), 400
+    if quiz_version != assessment.get("version"):
+        return jsonify({"error": {"code": "QUIZ_VERSION_MISMATCH", "message": "This quiz has changed. Reload the day and try again."}}), 409
+    if not isinstance(question_id, str) or not isinstance(answer_value, str):
+        return jsonify({"error": {"code": "INVALID_INPUT", "message": "question_id and answer_text must be text."}}), 400
+    answer_text = answer_value.strip()
+    if not answer_text:
+        return jsonify({"error": {"code": "INVALID_INPUT", "message": "Write an answer before submitting."}}), 400
+    if len(answer_text) > 6000:
+        return jsonify({"error": {"code": "INVALID_INPUT", "message": "Quiz answers must be under 6,000 characters."}}), 400
+
+    question = next((item for item in questions if item.get("id") == question_id), None)
+    if not question:
+        return jsonify({"error": {"code": "QUIZ_VERSION_MISMATCH", "message": "This quiz question is no longer available. Reload the day."}}), 409
+
+    feedback, passed, score = evaluate_quiz_answer(
+        topic=day_data.get("topic", ""),
+        user_answer=answer_text,
+        api_key=request.headers.get("X-Groq-API-Key"),
+        question=question.get("prompt", ""),
+        expected_evidence=question.get("expected_evidence", ""),
+        pass_score=int(assessment.get("pass_score", 6)),
+    )
+    attempt = resource_repository.create_quiz_attempt(
+        user_id=user_id,
+        roadmap_day_id=day_data["id"],
+        quiz_version=quiz_version,
+        question_id=question_id,
+        answer_text=answer_text,
+        feedback=feedback,
+        score=score,
+        passed=passed,
+    )
+    return jsonify({
+        "attempt": attempt,
+        "passed": bool(passed),
+        "completion": resource_repository.get_roadmap_day(roadmap_id, day, user_id=user_id)["completion"],
+    }), 201

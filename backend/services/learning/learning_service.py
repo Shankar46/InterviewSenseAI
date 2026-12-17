@@ -55,6 +55,7 @@ def create_study_session(
         subject=subject,
         mode=mode,
         notes=notes,
+        source_text=source_text or "",
         concepts=concepts_dicts,
     )
 
@@ -75,8 +76,16 @@ def get_concept(concept_id: str, user_id: int) -> Optional[Dict[str, Any]]:
     return learning_repository.get_concept(concept_id, user_id=user_id)
 
 
-def update_concept_progress(user_id: int, concept_id: str, status: str, mastery_score: Optional[float] = None) -> Dict[str, Any]:
-    return learning_repository.update_concept_progress(user_id, concept_id, status, mastery_score)
+def update_concept_progress(user_id: int, concept_id: str, status: str) -> Dict[str, Any]:
+    return learning_repository.update_concept_progress(user_id, concept_id, status)
+
+
+def submit_concept_review(user_id: int, concept_id: str, answer_text: str, recall_rating: str) -> Dict[str, Any]:
+    return learning_repository.create_concept_review(user_id, concept_id, answer_text, recall_rating)
+
+
+def get_due_concept_reviews(user_id: int) -> List[Dict[str, Any]]:
+    return learning_repository.list_due_concept_reviews(user_id)
 
 
 def request_visual(
@@ -119,7 +128,7 @@ def request_visual(
             "status": "confirmation_required",
             "concept_id": concept_id,
             "format": "video",
-            "message": "A diagram or animation explains this concept faster. Generate a video anyway?",
+            "message": "A diagram or animation may explain this concept more clearly. Create narrated slides anyway?",
             "recommendation_reason": rec.get("reason", "Video is not primary recommendation."),
         }
 

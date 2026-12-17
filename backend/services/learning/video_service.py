@@ -25,9 +25,8 @@ class VideoProvider(abc.ABC):
 
 class NarratedExplainerVideoProvider(VideoProvider):
     """
-    Production-grade in-engine video renderer:
-    Generates high-definition slides, synchronized narration script, and WebVTT captions
-    assembled into an interactive audiovisual package for instant browser playback.
+    Local narrated-slide package provider with a synchronized text script and WebVTT captions.
+    It does not synthesize or store audio; browsers may read each scene using speech synthesis.
     """
     def __init__(self):
         self._jobs: Dict[str, Dict[str, Any]] = {}
@@ -71,9 +70,12 @@ class NarratedExplainerVideoProvider(VideoProvider):
         vtt = _generate_vtt_captions(job["storyboard"])
         return {
             "format": "video",
-            "playback_type": "interactive_explainer",
+            "playback_type": "narrated_slides",
             "duration_seconds": job["total_seconds"],
             "captions_vtt": vtt,
+            "captions_enabled": bool(job["options"].get("captions", True)),
+            "voiceover_enabled": bool(job["options"].get("voiceover", True)),
+            "language": job["options"].get("language", "en"),
             "scenes": job["storyboard"],
             "narration_script": job["narration"],
             "playback_url": f"/api/v1/visuals/playback/{provider_job_id}",
@@ -153,6 +155,15 @@ def build_storyboard_and_script(concept: Dict[str, Any], options: Optional[Dict[
             "duration_seconds": 15,
         },
     ]
+
+    requested_duration = int((options or {}).get("duration_seconds", 90))
+    requested_duration = max(30, min(180, requested_duration))
+    base_durations = [scene["duration_seconds"] for scene in scenes]
+    base_total = sum(base_durations)
+    allocated = [max(5, round(requested_duration * value / base_total)) for value in base_durations]
+    allocated[-1] += requested_duration - sum(allocated)
+    for scene, duration in zip(scenes, allocated):
+        scene["duration_seconds"] = duration
 
     full_narration = " ".join(s["narration"] for s in scenes)
     return {"storyboard": scenes, "narration_script": full_narration}

@@ -7,13 +7,19 @@ const App = (() => {
   let currentTask = "notes";
   let _localNotifs = [];    // client-side notification queue
   let currentCareerDay = null;
+  let _dayLoadRequestId = 0;
   let _sharedQuota = null;
   const studyTaskPlaceholders = {
-    notes: "Ask about a topic or attach your syllabus or notes…",
+    notes: "What would you like to understand? Ask a question or attach your study material…",
     assignment: "Describe the assignment or paste its brief…",
-    research: "Describe your topic, sources, or draft…",
+    research: "Describe your research question, sources, or draft…",
     report: "Describe the report or share its brief…",
-    explainer: "What would you like explained?",
+  };
+  const studyTaskLabels = {
+    notes: ["Study notes", "Clear step-by-step explanations, examples, and key takeaways."],
+    assignment: ["Assignment help", "Plan and improve your work while keeping the writing yours."],
+    research: ["Research guidance", "Develop your question, evaluate sources, and improve your draft."],
+    report: ["Report writing", "Organize findings into a clear professional report."],
   };
 
   // ── DOM elements ──────────────────────────────────────────
@@ -56,6 +62,7 @@ const App = (() => {
   function activateWorkspace(mode, pushState = true) {
     const previousMode = currentMode;
     if (previousMode === "interview" && mode !== "interview") Interview.stopVoice();
+    if (mode === "study" && previousMode !== "study") currentTask = "notes";
     currentMode = mode;
     safeSet(CONFIG.STORAGE_KEY, mode);
 
@@ -70,6 +77,9 @@ const App = (() => {
     const isStudy    = mode === "study";
     const isCareer   = mode === "career";
     const isInterview = mode === "interview";
+    if (!isInterview) appEl.classList.remove("iw-live-mode", "iw-results-mode");
+    const interviewStage = document.getElementById("iw-interview-stage");
+    if (interviewStage && !isInterview) interviewStage.classList.remove("active");
     UI.setEnvBadge(mode);
 
     careerConfigBar.classList.toggle("visible", isCareer);
@@ -119,6 +129,7 @@ const App = (() => {
     if (isInterview) {
       // Use interview renderer for message restoration
       Interview.renderMessages(Store.getMessages(Store.currentId));
+      Interview.loadHistory();
     } else {
       UI.renderMessages(Store.getMessages(Store.currentId), mode);
       if (mode === "study") _restoreLearningViewer(Store.currentId);
@@ -134,6 +145,15 @@ const App = (() => {
   }
 
   function deactivateToHub() {
+    if (currentMode === "interview") Interview.stopVoice();
+    appEl.classList.remove("iw-live-mode", "iw-results-mode");
+    // The progress page hides the workspace layout while it is open. Always
+    // clear that presentation state when navigating back to the hub so the
+    // next workspace can render without requiring a page refresh.
+    const progressPage = document.getElementById("student-progress-page");
+    const mainLayout = document.querySelector(".main-layout");
+    if (progressPage) progressPage.style.display = "none";
+    if (mainLayout) mainLayout.style.display = "";
     safeRm(CONFIG.STORAGE_KEY);
     appEl.classList.remove("active");
     gateway.classList.remove("gw-hidden");
@@ -175,6 +195,10 @@ const App = (() => {
 
   // ── Chat management ────────────────────────────────────────
   function _newChat() {
+    if (currentMode === "interview" && Interview.isActive()) {
+      UI.showToast("Finish this interview before starting another session.", "info");
+      return;
+    }
     Store.createChat(currentMode);
     _setRoadmapButtonState(Store.currentId);
     UI.clearFile();
@@ -186,6 +210,11 @@ const App = (() => {
     _renderSidebar();
     if (currentMode === "career") _silentProgressFetch();
     _closeSidebarOnMobile();
+  }
+
+  function startNewInterviewSession() {
+    if (currentMode !== "interview") return;
+    _newChat();
   }
 
   function _closeSidebarOnMobile() {
@@ -216,7 +245,11 @@ const App = (() => {
       const session = await Api.getLearningSessionForChat(chatId);
       if (!session || Store.currentId !== chatId || currentMode !== "study") return;
       const wrap = document.getElementById("messages-wrap");
-      if (wrap && session.concepts?.length) UI.renderConceptViewer(session.concepts, wrap);
+      if (wrap && session.concepts?.length) {
+        const assistantBubbles = wrap.querySelectorAll(".msg.assistant .bubble");
+        const visualHost = assistantBubbles[assistantBubbles.length - 1] || null;
+        UI.renderConceptViewer(session.concepts, wrap, { sourceExcerpt: session.source_text || "", visualHost });
+      }
     } catch (error) {
       console.warn("Could not restore saved concepts:", error);
     }
@@ -298,11 +331,14 @@ const App = (() => {
       if (legacyStatus === "completed" || legacyStatus === "failed") {
         return { day: day.day_number, status: legacyStatus };
       }
+      if (day.completion?.completed || day.status === "completed") {
+        return { day: day.day_number, status: "completed" };
+      }
       const resources = day.resources || [];
       const hasProgress = resources.some(resource =>
         ["completed", "in_progress"].includes(resource.progress?.status)
       );
-      return { day: day.day_number, status: hasProgress ? "in_progress" : "pending" };
+      return { day: day.day_number, status: hasProgress || day.status === "in_progress" ? "in_progress" : "pending" };
     });
   }
 
@@ -366,11 +402,20 @@ const App = (() => {
     try {
       const activeChatId = Store.currentId;
       const activeRoadmapId = Store.getRoadmapId(activeChatId);
+      const requestedDay = Number(dayObj.day);
+      const requestId = ++_dayLoadRequestId;
       if (!activeRoadmapId) {
         UI.showToast("Generate a roadmap before opening day resources.", "info");
         return;
       }
-      const dayData = await Api.getRoadmapDay(activeRoadmapId, dayObj.day);
+      const dayData = await Api.getRoadmapDay(activeRoadmapId, requestedDay);
+      // A slower response for an earlier click or a previous chat must not
+      // replace the day the student selected most recently.
+      if (requestId !== _dayLoadRequestId || Store.currentId !== activeChatId ||
+          Store.getRoadmapId(activeChatId) !== activeRoadmapId) return;
+      if (!dayData || Number(dayData.day_number) !== requestedDay) {
+        throw new Error(`The server returned the wrong data for Day ${requestedDay}. Please retry.`);
+      }
       if (dayData) {
         UI.openRoadmapDayModal(dayData, async (resId, status) => {
           await Api.updateRoadmapProgress(activeRoadmapId, {
@@ -380,10 +425,36 @@ const App = (() => {
           });
           const roadmap = await Api.getRoadmap(activeRoadmapId);
           if (!roadmap) throw new Error("Roadmap could not be refreshed after saving progress.");
+          if (Store.currentId !== activeChatId || Store.getRoadmapId(activeChatId) !== activeRoadmapId) return null;
           if (Store.currentId === activeChatId && currentMode === "career") {
             _applyEnrichedRoadmap(roadmap);
           }
-          return roadmap.days.find(day => day.day_number === dayObj.day) || null;
+          return roadmap.days.find(day => Number(day.day_number) === requestedDay) || null;
+        }, async submissionText => {
+          await Api.submitRoadmapPractice(activeRoadmapId, dayObj.day, submissionText);
+          const roadmap = await Api.getRoadmap(activeRoadmapId);
+          if (!roadmap) throw new Error("Roadmap could not be refreshed after saving the practice attempt.");
+          if (Store.currentId !== activeChatId || Store.getRoadmapId(activeChatId) !== activeRoadmapId) return null;
+          if (Store.currentId === activeChatId && currentMode === "career") {
+            _applyEnrichedRoadmap(roadmap);
+          }
+          return roadmap.days.find(day => Number(day.day_number) === requestedDay) || null;
+        }, async quizAnswer => {
+          await Api.submitRoadmapQuiz(activeRoadmapId, dayObj.day, quizAnswer);
+          const roadmap = await Api.getRoadmap(activeRoadmapId);
+          if (!roadmap) throw new Error("Roadmap could not be refreshed after grading the quiz.");
+          if (Store.currentId !== activeChatId || Store.getRoadmapId(activeChatId) !== activeRoadmapId) return null;
+          if (Store.currentId === activeChatId && currentMode === "career") {
+            _applyEnrichedRoadmap(roadmap);
+          }
+          return roadmap.days.find(day => Number(day.day_number) === requestedDay) || null;
+        }, async scheduledDate => {
+          await Api.updateRoadmapDaySchedule(activeRoadmapId, requestedDay, scheduledDate);
+          const roadmap = await Api.getRoadmap(activeRoadmapId);
+          if (!roadmap) throw new Error("Roadmap could not be refreshed after changing the study date.");
+          if (Store.currentId !== activeChatId || Store.getRoadmapId(activeChatId) !== activeRoadmapId) return null;
+          if (currentMode === "career") _applyEnrichedRoadmap(roadmap);
+          return roadmap.days.find(day => Number(day.day_number) === requestedDay) || null;
         });
         return;
       }
@@ -441,14 +512,20 @@ const App = (() => {
   // ── Task pills ─────────────────────────────────────────────
   function setTask(task) {
     currentTask = studyTaskPlaceholders[task] ? task : "notes";
-    document.querySelectorAll(".task-pill").forEach(p => {
-      const active = p.dataset.task === currentTask;
-      p.classList.toggle("active", active);
-      p.setAttribute("aria-pressed", String(active));
+    const [label, description] = studyTaskLabels[currentTask];
+    const titleEl = document.getElementById("study-mode-title");
+    const descriptionEl = document.getElementById("study-mode-description");
+    if (titleEl) titleEl.textContent = label;
+    if (descriptionEl) descriptionEl.textContent = description;
+    document.querySelectorAll(".study-tool-button").forEach(button => {
+      const active = button.dataset.task === currentTask;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
     });
-    const modeWrap = document.getElementById("mode-select-wrap");
-
-    if (modeWrap) modeWrap.hidden = currentTask !== "notes";
+    const writingTools = document.getElementById("study-writing-tools");
+    if (writingTools && currentTask !== "notes") writingTools.open = false;
+    const returnButton = document.getElementById("study-notes-return");
+    if (returnButton) returnButton.hidden = currentTask === "notes";
     if (currentMode === "study" && userInput) {
       userInput.placeholder = studyTaskPlaceholders[currentTask];
     }
@@ -625,6 +702,584 @@ const App = (() => {
     }
   }
 
+  function _wireStudentProfile() {
+    const openBtns = [document.getElementById("gateway-profile-btn"), document.getElementById("topbar-profile-btn")].filter(Boolean);
+    const closeBtn = document.getElementById("student-profile-close");
+    const progressPage = document.getElementById("student-progress-page");
+    const consent = document.getElementById("student-profile-consent");
+    const summary = document.getElementById("student-profile-summary");
+    const stats = document.getElementById("student-profile-stats");
+    const skillAnalysis = document.getElementById("student-profile-skill-analysis");
+    const exportBtn = document.getElementById("student-profile-export");
+    const clearEvidenceBtn = document.getElementById("student-profile-clear-evidence");
+    const goalForm = document.getElementById("student-goal-form");
+    const goalTitle = document.getElementById("student-goal-title");
+    const goalDate = document.getElementById("student-goal-date");
+    const goalList = document.getElementById("student-goal-list");
+    const mainLayout = document.querySelector(".main-layout");
+    if (!openBtns.length || !progressPage) return;
+    const hideProfile = () => {
+      progressPage.style.display = "none";
+      if (mainLayout) mainLayout.style.display = "";
+    };
+
+    const renderReviewQueue = (analysis, reviews) => {
+      const reviewHeading = document.createElement("h4");
+      reviewHeading.textContent = `Recall reviews due · ${reviews.length}`;
+      analysis.append(reviewHeading);
+      if (!reviews.length) {
+        const empty = document.createElement("p");
+        empty.className = "student-profile-empty";
+        empty.textContent = "Nothing is due right now. Complete a recall check in a lesson to schedule a future review.";
+        analysis.append(empty);
+        return;
+      }
+      const list = document.createElement("div");
+      list.className = "student-profile-reviews";
+      for (const review of reviews) {
+        const row = document.createElement("article");
+        row.className = "student-profile-review";
+        const copy = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = review.title;
+        const topic = document.createElement("small");
+        topic.textContent = review.topic;
+        copy.append(title, topic);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn btn-secondary";
+        button.textContent = "Review now";
+        button.onclick = () => {
+          hideProfile();
+          prepareConceptReview(review);
+        };
+        row.append(copy, button);
+        list.append(row);
+      }
+      analysis.append(list);
+    };
+
+    const renderConceptEvidence = (analysis, concepts) => {
+      const heading = document.createElement("h4");
+      heading.textContent = "Concept evidence · saved work, not an AI mastery score";
+      analysis.append(heading);
+      if (!concepts.length) {
+        const empty = document.createElement("p");
+        empty.className = "student-profile-empty";
+        empty.textContent = "No concept progress is recorded yet. Finish a lesson check to start an evidence history.";
+        analysis.append(empty);
+        return;
+      }
+      const list = document.createElement("div");
+      list.className = "student-profile-concepts";
+      for (const concept of concepts) {
+        const card = document.createElement("details");
+        card.className = "student-profile-concept";
+        const summaryRow = document.createElement("summary");
+        const title = document.createElement("strong");
+        title.textContent = concept.title;
+        const state = document.createElement("span");
+        state.textContent = concept.status === "in_progress"
+          ? "Still practising"
+          : (concept.recall_attempts || []).length ? "Recall check saved" : "Lesson progress marked complete";
+        const subject = document.createElement("small");
+        subject.textContent = `${concept.subject || "Study"} · ${concept.topic} · updated ${String(concept.progress_updated_at || "").slice(0, 10)}`;
+        const summaryCopy = document.createElement("span");
+        summaryCopy.className = "student-profile-concept-summary";
+        summaryCopy.append(title, state, subject);
+        summaryRow.append(summaryCopy);
+        const caret = document.createElement("span");
+        caret.textContent = "View evidence";
+        summaryRow.append(caret);
+        card.append(summaryRow);
+
+        const body = document.createElement("div");
+        body.className = "student-profile-concept-body";
+        const note = document.createElement("p");
+        note.className = "student-profile-empty";
+        note.textContent = concept.evidence_note;
+        body.append(note);
+        const attempts = concept.recall_attempts || [];
+        if (!attempts.length) {
+          const empty = document.createElement("p");
+          empty.textContent = "No recall answer has been saved for this concept.";
+          body.append(empty);
+        } else {
+          for (const attempt of attempts) {
+            const evidence = document.createElement("blockquote");
+            evidence.className = "student-profile-recall-evidence";
+            const meta = document.createElement("small");
+            meta.textContent = `Self-rating: ${attempt.recall_rating} · ${String(attempt.created_at || "").slice(0, 10)} · next review ${String(attempt.next_due_at || "").slice(0, 10)}`;
+            const answer = document.createElement("p");
+            answer.textContent = attempt.answer_text;
+            evidence.append(meta, answer);
+            body.append(evidence);
+          }
+        }
+        card.append(body);
+        list.append(card);
+      }
+      analysis.append(list);
+    };
+
+    const renderGoals = (goals, errorMessage = "") => {
+      if (!goalList) return;
+      goalList.replaceChildren();
+      if (errorMessage) {
+        const error = document.createElement("p");
+        error.className = "student-profile-empty";
+        error.textContent = errorMessage;
+        goalList.append(error);
+        return;
+      }
+      if (!goals.length) {
+        const empty = document.createElement("p");
+        empty.className = "student-profile-empty";
+        empty.textContent = "Add a goal to give your learning a clear direction.";
+        goalList.append(empty);
+        return;
+      }
+      for (const goal of goals) {
+        const card = document.createElement("article");
+        card.className = `student-goal-card is-${goal.status}`;
+        const copy = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = goal.title;
+        const meta = document.createElement("small");
+        const target = goal.target_date ? `Target ${goal.target_date}` : "No target date";
+        meta.textContent = `${goal.status[0].toUpperCase()}${goal.status.slice(1)} · ${target}`;
+        copy.append(title, meta);
+        const editForm = document.createElement("form");
+        editForm.className = "student-goal-edit-form";
+        editForm.hidden = true;
+        const editTitle = document.createElement("input");
+        editTitle.type = "text";
+        editTitle.maxLength = 160;
+        editTitle.required = true;
+        editTitle.setAttribute("aria-label", "Learning goal");
+        editTitle.value = goal.title;
+        const editDate = document.createElement("input");
+        editDate.type = "date";
+        editDate.setAttribute("aria-label", "Target date");
+        editDate.value = goal.target_date || "";
+        const saveEdit = document.createElement("button");
+        saveEdit.type = "submit";
+        saveEdit.className = "btn btn-secondary";
+        saveEdit.textContent = "Save changes";
+        const cancelEdit = document.createElement("button");
+        cancelEdit.type = "button";
+        cancelEdit.className = "btn btn-secondary";
+        cancelEdit.textContent = "Cancel";
+        cancelEdit.onclick = () => { editForm.hidden = true; editButton.focus(); };
+        editForm.append(editTitle, editDate, saveEdit, cancelEdit);
+        editForm.onsubmit = async event => {
+          event.preventDefault();
+          saveEdit.disabled = true;
+          try {
+            await Api.updateStudentGoal(goal.id, { title: editTitle.value.trim(), target_date: editDate.value || null });
+            await refreshProfile();
+            summary.textContent = "Goal updated.";
+          } catch (error) { summary.textContent = error.message || "Could not update this goal."; }
+          finally { saveEdit.disabled = false; }
+        };
+        const actions = document.createElement("div");
+        actions.className = "student-goal-actions";
+        const editButton = document.createElement("button");
+        editButton.type = "button";
+        editButton.className = "btn btn-secondary";
+        editButton.textContent = "Edit";
+        editButton.onclick = () => { editForm.hidden = false; editTitle.focus(); };
+        actions.append(editButton);
+        if (goal.status !== "completed") {
+          const stateButton = document.createElement("button");
+          stateButton.type = "button";
+          stateButton.className = "btn btn-secondary";
+          stateButton.textContent = goal.status === "active" ? "Pause" : "Resume";
+          stateButton.onclick = () => mutateGoal(goal.id, { status: goal.status === "active" ? "paused" : "active" });
+          actions.append(stateButton);
+          const completeButton = document.createElement("button");
+          completeButton.type = "button";
+          completeButton.className = "btn btn-secondary";
+          completeButton.textContent = "Complete";
+          completeButton.onclick = () => mutateGoal(goal.id, { status: "completed" });
+          actions.append(completeButton);
+        }
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "btn btn-secondary";
+        deleteButton.textContent = "Delete";
+        deleteButton.onclick = async () => {
+          if (!window.confirm(`Delete the goal “${goal.title}”?`)) return;
+          try { await Api.deleteStudentGoal(goal.id); await refreshProfile(); }
+          catch (error) { summary.textContent = error.message || "Could not delete this goal."; }
+        };
+        actions.append(deleteButton);
+        card.append(copy, editForm, actions);
+        goalList.append(card);
+      }
+    };
+
+    const render = (profile, privateDueReviews = [], goals = [], goalError = "") => {
+      consent.checked = Boolean(profile.evidence_profile_enabled);
+      renderGoals(goals, goalError);
+      const person = profile.profile || {};
+      summary.textContent = person.full_name
+        ? `Private profile for ${person.full_name}.`
+        : "Your profile is private to your account.";
+      stats.replaceChildren();
+      skillAnalysis?.replaceChildren();
+      const analysis = document.getElementById("student-profile-analysis");
+      analysis.replaceChildren();
+      if (!profile.evidence_profile_enabled) {
+        const prompt = document.createElement("p");
+        prompt.className = "student-profile-empty";
+        prompt.textContent = "Turn on your private evidence profile to see performance insights. Until then, Zora does not summarize your assessment results here.";
+        stats.append(prompt);
+        renderReviewQueue(analysis, privateDueReviews);
+        return;
+      }
+      const values = profile.stats || {};
+      const cards = [
+        ["Concepts marked complete", values.concepts_completed ?? 0],
+        ["Concepts in progress", values.concepts_in_progress ?? 0],
+        ["Active plans", values.active_roadmaps ?? 0],
+        ["Completed plans", values.completed_roadmaps ?? 0],
+        ["Skills with evidence", (profile.skills || []).length],
+        ["Interview sessions", (profile.interviews || []).length],
+      ];
+      for (const [label, value] of cards) {
+        const item = document.createElement("div");
+        item.className = "student-profile-stat";
+        const number = document.createElement("strong");
+        number.textContent = String(value);
+        const caption = document.createElement("span");
+        caption.textContent = label;
+        item.append(number, caption);
+        stats.append(item);
+      }
+      if (skillAnalysis) {
+        const scoredSkills = (profile.skills || []).map(skill => {
+          const quizCount = Number(skill.quiz_attempts) || 0;
+          const interviewCount = Number(skill.interview_evaluations) || 0;
+          const count = quizCount + interviewCount;
+          const weighted = (Number(skill.quiz_average_score || 0) * quizCount) + (Number(skill.interview_average_score || 0) * interviewCount);
+          return { ...skill, count, average: count ? weighted / count : null, quizCount, interviewCount };
+        }).sort((a, b) => (a.average ?? -1) - (b.average ?? -1));
+        const heading = document.createElement("h3");
+        heading.textContent = "Performance by skill";
+        const guidance = document.createElement("p");
+        guidance.className = "student-profile-analysis-note";
+        guidance.textContent = "Guide: scores are out of 10. A strength is 8 or higher and an improvement area is below 6, each based on at least 2 scored results. One result is shown as an early signal, not a conclusion. Practice submissions without a score are not treated as proof of mastery.";
+        skillAnalysis.append(heading, guidance);
+        const groups = [
+          { name: "Areas to improve", className: "needs-practice", test: item => item.count >= 2 && item.average < 6 },
+          { name: "Building evidence", className: "building", test: item => item.count < 2 },
+          { name: "Developing", className: "developing", test: item => item.count >= 2 && item.average >= 6 && item.average < 8 },
+          { name: "Strengths", className: "strength", test: item => item.count >= 2 && item.average >= 8 },
+        ];
+        if (!scoredSkills.length) {
+          const empty = document.createElement("p");
+          empty.className = "student-profile-empty";
+          empty.textContent = "No scored quiz or interview results yet. Complete a roadmap quiz or an evaluated interview answer to build a skill analysis.";
+          skillAnalysis.append(empty);
+        }
+        for (const group of groups) {
+          const members = scoredSkills.filter(group.test);
+          if (!members.length) continue;
+          const section = document.createElement("section");
+          section.className = `student-profile-skill-group ${group.className}`;
+          const title = document.createElement("h4");
+          title.textContent = group.name;
+          const list = document.createElement("div");
+          list.className = "student-profile-skill-list";
+          for (const skill of members) {
+            const card = document.createElement("article");
+            card.className = "student-profile-skill-card";
+            const top = document.createElement("div");
+            top.className = "student-profile-skill-top";
+            const name = document.createElement("strong");
+            name.textContent = skill.skill;
+            const score = document.createElement("span");
+            score.textContent = skill.average == null ? "Not scored" : `${skill.average.toFixed(1)} / 10`;
+            top.append(name, score);
+            card.append(top);
+            if (skill.average != null) {
+              const meter = document.createElement("div");
+              meter.className = "student-profile-skill-meter";
+              meter.setAttribute("role", "meter");
+              meter.setAttribute("aria-label", `${skill.skill} average score`);
+              meter.setAttribute("aria-valuemin", "0");
+              meter.setAttribute("aria-valuemax", "10");
+              meter.setAttribute("aria-valuenow", skill.average.toFixed(1));
+              const fill = document.createElement("span");
+              fill.style.width = `${Math.max(0, Math.min(100, skill.average * 10))}%`;
+              meter.append(fill);
+              card.append(meter);
+            }
+            const source = document.createElement("small");
+            source.textContent = `${skill.count} scored result${skill.count === 1 ? "" : "s"}: ${skill.quizCount} quiz, ${skill.interviewCount} interview`;
+            card.append(source);
+            list.append(card);
+          }
+          section.append(title, list);
+          skillAnalysis.append(section);
+        }
+      }
+      const next = profile.next_action || {};
+      const action = document.createElement("article");
+      action.className = "student-profile-next";
+      const heading = document.createElement("strong");
+      heading.textContent = next.title || "Keep learning";
+      const reason = document.createElement("p");
+      reason.textContent = next.reason || "Save a practice attempt to get a recommendation.";
+      const basis = document.createElement("small");
+      basis.textContent = `Based on: ${next.basis || "available evidence"}`;
+      action.append(heading, reason, basis);
+      analysis.append(action);
+
+      renderConceptEvidence(analysis, profile.concept_evidence || []);
+
+      renderReviewQueue(analysis, profile.reviews_due || []);
+
+      const upcomingReviews = profile.reviews_upcoming || [];
+      if (upcomingReviews.length) {
+        const upcomingHeading = document.createElement("h4");
+        upcomingHeading.textContent = "Scheduled next";
+        analysis.append(upcomingHeading);
+        const upcomingList = document.createElement("div");
+        upcomingList.className = "student-profile-reviews";
+        for (const review of upcomingReviews) {
+          const row = document.createElement("article");
+          row.className = "student-profile-review";
+          const copy = document.createElement("div");
+          const title = document.createElement("strong");
+          title.textContent = review.title;
+          const due = document.createElement("small");
+          due.textContent = `Scheduled ${String(review.due_at || "").slice(0, 10)}`;
+          copy.append(title, due);
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "btn btn-secondary";
+          button.textContent = "Review now";
+          button.onclick = () => {
+            hideProfile();
+            prepareConceptReview(review);
+          };
+          row.append(copy, button);
+          upcomingList.append(row);
+        }
+        analysis.append(upcomingList);
+      }
+
+      const activity = [...(profile.activity || [])].reverse();
+      if (activity.length) {
+        const title = document.createElement("h4");
+        title.textContent = "Learning activity · evidence items saved per day";
+        analysis.append(title);
+        const chart = document.createElement("div");
+        chart.className = "student-profile-chart";
+        const max = Math.max(1, ...activity.map(item => Number(item.items) || 0));
+        for (const day of activity) {
+          const bar = document.createElement("div");
+          bar.className = "student-profile-bar";
+          bar.title = `${day.day}: ${day.items} evidence items`;
+          const fill = document.createElement("span");
+          fill.style.height = `${Math.max(8, (Number(day.items) / max) * 100)}%`;
+          fill.setAttribute("aria-label", `${day.items} evidence items on ${day.day}`);
+          const label = document.createElement("small");
+          label.textContent = String(day.day || "").slice(5);
+          bar.append(fill, label);
+          chart.append(bar);
+        }
+        analysis.append(chart);
+      }
+
+      const checks = profile.learning_checks || [];
+      const checksHeading = document.createElement("h4");
+      checksHeading.textContent = "Practice and quiz history · first attempts and retries";
+      analysis.append(checksHeading);
+      if (!checks.length) {
+        const empty = document.createElement("p");
+        empty.className = "student-profile-empty";
+        empty.textContent = "Saved quiz and roadmap practice checks will appear here. A blank score means the attempt was not graded.";
+        analysis.append(empty);
+      } else {
+        const history = document.createElement("div");
+        history.className = "student-profile-checks";
+        for (const check of checks) {
+          const row = document.createElement("article");
+          row.className = "student-profile-check";
+          const copy = document.createElement("div");
+          const title = document.createElement("strong");
+          title.textContent = check.topic;
+          const meta = document.createElement("small");
+          const attempt = Number(check.attempt_number) || 1;
+          meta.textContent = `${check.evidence_type} · ${attempt === 1 ? "first attempt" : `retry ${attempt - 1}`} · ${String(check.created_at || "").slice(0, 10)}`;
+          copy.append(title, meta);
+          const result = document.createElement("span");
+          result.textContent = check.score == null
+            ? String(check.result_status || "not scored").replaceAll("_", " ")
+            : `${check.score}/10 · ${String(check.result_status || "recorded").replaceAll("_", " ")}`;
+          row.append(copy, result);
+          history.append(row);
+        }
+        analysis.append(history);
+      }
+    };
+
+    const refreshProfile = async () => {
+      const [profile, due, goalData] = await Promise.all([
+        Api.getStudentProfile(),
+        Api.getDueConceptReviews().catch(() => ({ reviews: [] })),
+        Api.getStudentGoals().then(data => ({ data, error: "" })).catch(error => ({ data: { goals: [] }, error: error.message || "Could not load your goals." })),
+      ]);
+      render(profile, due.reviews || [], goalData.data.goals || [], goalData.error);
+    };
+    const mutateGoal = async (goalId, fields) => {
+      try { await Api.updateStudentGoal(goalId, fields); await refreshProfile(); }
+      catch (error) { summary.textContent = error.message || "Could not update this goal."; }
+    };
+
+    goalForm?.addEventListener("submit", async event => {
+      event.preventDefault();
+      const title = goalTitle.value.trim();
+      if (!title) return;
+      const save = goalForm.querySelector('button[type="submit"]');
+      save.disabled = true;
+      try {
+        await Api.createStudentGoal({ title, targetDate: goalDate.value || null });
+        goalForm.reset();
+        await refreshProfile();
+        summary.textContent = "Goal saved. Update or pause it whenever your plans change.";
+      } catch (error) { summary.textContent = error.message || "Could not save this goal."; }
+      finally { save.disabled = false; }
+    });
+
+    let lastProfileTrigger = openBtns[0];
+    const openProfile = async trigger => {
+      lastProfileTrigger = trigger;
+      if (!currentMode) activateWorkspace("study");
+      if (mainLayout) mainLayout.style.display = "none";
+      progressPage.style.display = "flex";
+      summary.textContent = "Loading your profile…";
+      try {
+        await refreshProfile();
+      }
+      catch (error) { summary.textContent = error.message || "Could not load your profile."; }
+      closeBtn.focus();
+    };
+    for (const button of openBtns) button.onclick = () => openProfile(button);
+    closeBtn.onclick = () => {
+      hideProfile();
+      const workspaceTrigger = document.getElementById("topbar-profile-btn");
+      (workspaceTrigger || lastProfileTrigger)?.focus();
+    };
+    progressPage.addEventListener("keydown", event => { if (event.key === "Escape") closeBtn.click(); });
+    consent.onchange = async () => {
+      consent.disabled = true;
+      try {
+        await Api.setStudentProfileConsent(consent.checked);
+        await refreshProfile();
+      } catch (error) {
+        consent.checked = !consent.checked;
+        summary.textContent = error.message || "Could not update your preference.";
+      } finally { consent.disabled = false; }
+    };
+    exportBtn.onclick = async () => {
+      exportBtn.disabled = true;
+      try {
+        const blob = await Api.downloadPersonalData();
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = "zora-personal-data.json";
+        document.body.append(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(url);
+      } catch (error) {
+        summary.textContent = error.message || "Could not export your data.";
+      } finally { exportBtn.disabled = false; }
+    };
+    clearEvidenceBtn.onclick = async () => {
+      const confirmed = window.confirm(
+        "Clear saved quiz and practice answers, concept recall attempts, and interview score evaluations? This also turns your evidence profile off. Lesson chats and career plans will remain. Export your data first if you want a copy."
+      );
+      if (!confirmed) return;
+      clearEvidenceBtn.disabled = true;
+      try {
+        const result = await Api.clearStudentEvidence();
+        await refreshProfile();
+        summary.textContent = `Assessment evidence cleared. ${Object.values(result.deleted || {}).reduce((sum, value) => sum + (Number(value) || 0), 0)} records removed. Lessons and plans remain.`;
+      } catch (error) {
+        summary.textContent = error.message || "Could not clear your assessment evidence.";
+      } finally { clearEvidenceBtn.disabled = false; }
+    };
+  }
+
+  function _wireHomeLearningNext(isAuthed) {
+    const title = document.getElementById("home-learning-title");
+    const reason = document.getElementById("home-learning-reason");
+    const action = document.getElementById("home-learning-action");
+    if (!title || !reason || !action) return;
+
+    const latestStudyChat = () => {
+      const chatId = Store.getLatestChatForMode("study");
+      const chat = chatId ? Store.getChat(chatId) : null;
+      return chat?.messages?.length ? { id: chatId, chat } : null;
+    };
+    const continueStudy = () => activateWorkspace("study");
+
+    const setResumeState = (chat, dueCount = 0) => {
+      title.textContent = dueCount
+        ? `${dueCount} recall ${dueCount === 1 ? "review" : "reviews"} due`
+        : `Continue: ${chat.title || "your last lesson"}`;
+      reason.textContent = dueCount
+        ? "A short memory check is due. Review it before starting another topic."
+        : "Pick up the latest saved Study conversation where you left off.";
+      action.textContent = dueCount ? "Start a review" : "Continue lesson";
+      action.disabled = false;
+      action.onclick = continueStudy;
+    };
+
+    const localLesson = latestStudyChat();
+    if (localLesson) setResumeState(localLesson.chat);
+    else {
+      title.textContent = "Start with one lesson";
+      reason.textContent = "Ask about a topic or attach course material. Zora will explain it, show a visual, and check what you can recall.";
+      action.textContent = "Start learning";
+      action.disabled = false;
+      action.onclick = continueStudy;
+    }
+
+    if (!isAuthed) return;
+    Api.getDueConceptReviews().then(result => {
+      const reviews = result.reviews || [];
+      if (!reviews.length) return;
+      title.textContent = `${reviews.length} recall ${reviews.length === 1 ? "review" : "reviews"} due`;
+      reason.textContent = "A short memory check is due. Start with your earliest scheduled review.";
+      action.textContent = "Review now";
+      action.disabled = false;
+      action.onclick = () => prepareConceptReview(reviews[0]);
+    }).catch(() => {
+      // Keep the locally available resume action when the review service is unavailable.
+    });
+  }
+
+  function prepareConceptReview(review) {
+    if (currentMode !== "study") activateWorkspace("study");
+    if (review.chat_id && Store.getChat(review.chat_id)?.mode === "study") {
+      _selectChat(review.chat_id);
+    }
+    currentTask = "notes";
+    setTask("notes");
+    const composer = document.getElementById("user-input");
+    composer.value = `Quiz me from memory on ${review.title} (${review.topic}). Ask one short question and wait for my answer before explaining.`;
+    composer.dispatchEvent(new Event("input", { bubbles: true }));
+    composer.focus();
+    UI.showToast("Review prompt ready. Send it when you’re ready to recall.", "info");
+  }
+
   // ── Bootstrap ──────────────────────────────────────────────
   async function init() {
     const mobileSidebarQuery = window.matchMedia("(max-width: 900px)");
@@ -645,6 +1300,8 @@ const App = (() => {
 
     _updateApiKeyStatusUI();
     _wireApiKeyModal();
+    _wireStudentProfile();
+    _wireHomeLearningNext(isAuthed);
     if (isAuthed) _refreshSharedQuota();
     // Ensure a clean history baseline (no #hash from old visits)
     if (location.hash === "") {
@@ -725,10 +1382,11 @@ const App = (() => {
       };
     }
 
-    // Task pills
-    document.querySelectorAll(".task-pill").forEach(p => {
-      p.onclick = () => setTask(p.dataset.task);
+    // Secondary academic writing actions
+    document.querySelectorAll(".study-tool-button").forEach(button => {
+      button.onclick = () => setTask(button.dataset.task);
     });
+    document.getElementById("study-notes-return").onclick = () => setTask("notes");
     setTask(currentTask);
 
     // Send button — route to interview handler when in interview mode
@@ -761,6 +1419,7 @@ const App = (() => {
     const ideToggleBtn = document.getElementById("ide-toggle-btn");
     const iwSendBtn   = document.getElementById("iw-send-btn");
     const iwAnswerEl  = document.getElementById("iw-answer-input");
+    const iwDashboardNew = document.getElementById("iw-dashboard-new");
 
     if (icStartBtn)  icStartBtn.onclick  = () => Interview.start();
     if (icMinimizeBtn) icMinimizeBtn.onclick = () => {
@@ -783,6 +1442,7 @@ const App = (() => {
       };
     }
     if (iwSendBtn) iwSendBtn.onclick = () => Interview.send();
+    if (iwDashboardNew) iwDashboardNew.onclick = () => startNewInterviewSession();
     if (iwAnswerEl) iwAnswerEl.addEventListener("keydown", e => {
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); Interview.send(); }
     });
@@ -816,7 +1476,7 @@ const App = (() => {
     );
   }
 
-    return { init, handleTrackerUpdate, handleWeekendInterview, syncEnrichedRoadmap, addNotif: _addLocalNotif };
+  return { init, handleTrackerUpdate, handleWeekendInterview, syncEnrichedRoadmap, startNewInterviewSession, prepareConceptReview, addNotif: _addLocalNotif };
 })();
 
 // Kick off once DOM is ready

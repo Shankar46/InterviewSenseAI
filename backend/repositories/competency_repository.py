@@ -53,6 +53,36 @@ def get_interview_profile(interview_id: str) -> Optional[Dict[str, Any]]:
         return dict(row) if row else None
 
 
+def get_user_interview_history(user_id: int, limit: int = 20) -> List[Dict[str, Any]]:
+    """Return score summaries for only the current user's interview chats."""
+    with get_connection() as conn:
+        profiles = conn.execute(
+            """
+            SELECT p.interview_id, p.role, p.company, p.round_type, p.updated_at
+            FROM interview_profiles p
+            JOIN user_chats uc ON uc.chat_id = p.interview_id
+            WHERE uc.user_id = ?
+            ORDER BY p.updated_at DESC, p.interview_id DESC
+            LIMIT ?
+            """,
+            (user_id, max(1, min(int(limit), 50))),
+        ).fetchall()
+
+    history = []
+    for profile_row in profiles:
+        profile = dict(profile_row)
+        events = get_question_events(profile["interview_id"])
+        evaluations = [event.get("evaluation") or {} for event in events]
+        evaluations = [evaluation for evaluation in evaluations if evaluation.get("score") is not None]
+        if not evaluations:
+            continue
+        profile["answer_count"] = len(evaluations)
+        profile["average_score"] = round(sum(float(item["score"]) for item in evaluations) / len(evaluations), 1)
+        profile["status"] = "completed" if events and all(event.get("answer_text") for event in events) else "in_progress"
+        history.append(profile)
+    return history
+
+
 def save_competencies(interview_id: str, competencies: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         # Clear existing competencies for this interview if re-initialized

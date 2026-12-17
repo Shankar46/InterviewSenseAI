@@ -1,8 +1,10 @@
 # backend/tests/test_blueprint_learning.py
 import time
+import uuid
 import pytest
 from backend.services.learning.concept_schema import ConceptSchema, LearningSessionSchema, VisualRecommendation
 from backend.services.learning.visual_planner import plan_visual
+from backend.services.shared import job_queue
 from backend.services.learning.diagram_service import generate_diagram
 from backend.services.learning.animation_service import generate_animation
 from backend.services.learning.video_service import build_storyboard_and_script, NarratedExplainerVideoProvider
@@ -50,6 +52,36 @@ def test_visual_planner_identifies_video_worthwhile_for_complex_systems():
     assert rec.generation_priority == "high"
 
 
+@pytest.mark.parametrize("duration", [30, 60, 90, 180])
+def test_video_storyboard_respects_bounded_requested_duration(duration):
+    storyboard = build_storyboard_and_script({
+        "title": "Sorting",
+        "definition": "Ordering values by a comparison rule.",
+        "explanation": "Compare adjacent values and move them into order.",
+        "key_points": ["Compare", "Swap", "Repeat"],
+    }, {"duration_seconds": duration})
+    assert sum(scene["duration_seconds"] for scene in storyboard["storyboard"]) == duration
+    assert all(scene["duration_seconds"] >= 5 for scene in storyboard["storyboard"])
+
+
+def test_visual_job_queue_rejects_work_when_capacity_is_full(monkeypatch):
+    acquired = 0
+    try:
+        for _ in range(job_queue._MAX_OUTSTANDING_JOBS):
+            assert job_queue._job_slots.acquire(blocking=False)
+            acquired += 1
+        monkeypatch.setattr(
+            job_queue.visual_repository,
+            "create_visual_job",
+            lambda **kwargs: pytest.fail("A full queue must reject before creating a job"),
+        )
+        with pytest.raises(job_queue.VisualQueueFull):
+            job_queue.enqueue_visual_job(1, {"concept_id": "concept-test"}, "diagram")
+    finally:
+        for _ in range(acquired):
+            job_queue._job_slots.release()
+
+
 def test_diagram_service_generates_mermaid_and_svg():
     concept = {
         "title": "Supervised Learning",
@@ -59,9 +91,73 @@ def test_diagram_service_generates_mermaid_and_svg():
     }
     diagram = generate_diagram(concept)
     assert diagram["format"] == "diagram"
-    assert "graph TD" in diagram["mermaid_code"] or "mindmap" in diagram["mermaid_code"]
+    assert "graph LR" in diagram["mermaid_code"] or "mindmap" in diagram["mermaid_code"]
     assert "<svg" in diagram["svg"]
     assert "Supervised Learning" in diagram["svg"]
+    assert diagram["diagram_type"] == "concept_map"
+    assert "Labelled dataset" in diagram["text_alternative"]
+    assert "Input / Problem Space" not in diagram["mermaid_code"]
+
+
+def test_diagram_service_selects_visual_structure_for_concept_type():
+    process = generate_diagram({
+        "title": "Binary Search Process",
+        "definition": "An algorithm that repeatedly halves a sorted search space.",
+        "key_points": ["Find midpoint", "Compare target", "Discard half"],
+    })
+    comparison = generate_diagram({
+        "title": "Lists versus Tuples Comparison",
+        "definition": "Compare two Python sequence types.",
+        "key_points": ["Lists are mutable", "Tuples are immutable"],
+    })
+    hierarchy = generate_diagram({
+        "title": "Database Taxonomy",
+        "definition": "A classification of database types.",
+        "key_points": ["Relational", "Document", "Graph"],
+    })
+    binary_search = generate_diagram({
+        "title": "Sorted Data Requirement",
+        "definition": "Binary search needs sorted values so each midpoint can be compared with the target.",
+        "explanation": "The range shrinks after each comparison.",
+        "key_points": ["Find midpoint", "Compare target", "Discard half"],
+    })
+
+    assert process["diagram_type"] == "flowchart"
+    assert 'Find midpoint' in process["mermaid_code"]
+    assert "process steps are" in process["text_alternative"]
+    assert comparison["diagram_type"] == "comparison"
+    assert comparison["mermaid_code"].count(" --- O") == 2
+    assert hierarchy["diagram_type"] == "mindmap"
+    assert binary_search["diagram_type"] == "flowchart"
+
+
+def test_animation_service_includes_a_linear_text_alternative():
+    animation = generate_animation({
+        "title": "Binary Search",
+        "definition": "Find a target in sorted values.",
+        "key_points": ["Choose midpoint", "Compare target", "Shrink range"],
+    })
+    assert "Binary Search" in animation["text_alternative"]
+    assert "Choose midpoint" in animation["text_alternative"]
+
+
+def test_binary_search_animation_shows_actual_midpoints_and_discarded_ranges():
+    animation = generate_animation({
+        "title": "Binary Search: Find 23",
+        "definition": "Find a target in a sorted list by halving the active range.",
+        "explanation": "Compare each midpoint and discard the half that cannot contain the target.",
+        "key_points": ["Check midpoint", "Discard one half"],
+        "example": "Locate 23 in [3, 8, 12, 17, 23, 31, 42].",
+    })
+
+    assert animation["animation_type"] == "binary_search"
+    assert animation["interactive_controls"] == ["play", "pause", "step_next", "step_prev", "reset", "speed"]
+    assert [stage["visual_state"]["mid"] for stage in animation["stages"][1:]] == [3, 5, 4]
+    assert [stage["visual_state"]["low"] for stage in animation["stages"][1:]] == [4, 4, 4]
+    assert [stage["visual_state"]["high"] for stage in animation["stages"][1:]] == [6, 4, 4]
+    assert animation["stages"][-1]["visual_state"]["found_index"] == 4
+    assert "Since 23 is greater than 17" in animation["stages"][1]["description"]
+    assert "Found it" in animation["text_alternative"]
 
 
 def test_animation_service_generates_interactive_stages():
@@ -146,6 +242,41 @@ def test_learning_session_requires_valid_chat_id(client, make_user):
     assert "A valid chat_id is required" in res.get_json()["message"]
 
 
+@pytest.mark.parametrize("payload", [
+    [],
+    {"topic": 42, "chat_id": "chat"},
+    {"topic": "Valid topic", "chat_id": ["chat"]},
+    {"topic": "Valid topic", "chat_id": "chat", "subject": {"name": "CS"}},
+    {"topic": "Valid topic", "chat_id": "chat", "mode": 42},
+])
+def test_learning_session_rejects_wrong_json_shapes(client, make_user, payload):
+    headers, _ = make_user()
+    payload = dict(payload) if isinstance(payload, dict) else payload
+    if isinstance(payload, dict) and isinstance(payload.get("chat_id"), str):
+        payload["chat_id"] = f"study-{uuid.uuid4().hex}"
+    response = client.post("/api/v1/learning/sessions", json=payload, headers=headers)
+
+    assert response.status_code == 400
+    assert response.get_json()["error"]["code"] == "INVALID_INPUT"
+
+
+def test_learning_session_rejects_oversized_topic_before_generation(client, make_user, monkeypatch):
+    headers, _ = make_user()
+    monkeypatch.setattr(
+        "backend.services.learning.learning_service.create_study_session",
+        lambda **kwargs: pytest.fail("Invalid input must be rejected before generation"),
+    )
+
+    response = client.post(
+        "/api/v1/learning/sessions",
+        json={"topic": "x" * 501, "chat_id": "chat"},
+        headers=headers,
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["error"]["code"] == "INVALID_INPUT"
+
+
 def test_learning_and_visual_api_flow(client, make_user, monkeypatch):
     headers, username = make_user()
     monkeypatch.setattr(
@@ -176,14 +307,33 @@ def test_learning_and_visual_api_flow(client, make_user, monkeypatch):
     # Step 3: Update progress
     p_res = client.patch(
         f"/api/v1/learning/concepts/{concept_id}/progress",
-        json={"status": "in_progress", "mastery_score": 0.75},
+        json={"status": "in_progress"},
         headers=headers,
     )
     assert p_res.status_code == 200
     assert p_res.get_json()["status"] == "in_progress"
-    assert p_res.get_json()["mastery_score"] == 0.75
+    assert "mastery_score" not in p_res.get_json() or p_res.get_json()["mastery_score"] is None
+    legacy_score = client.patch(
+        f"/api/v1/learning/concepts/{concept_id}/progress",
+        json={"status": "in_progress", "mastery_score": 0.99}, headers=headers,
+    )
+    assert legacy_score.status_code == 200
+    assert legacy_score.get_json().get("mastery_score") is None
 
     # Step 4: Request visual (Diagram)
+    for options in (
+        {"duration_seconds": 0},
+        {"duration_seconds": 181},
+        {"language": "../../en"},
+        {"diagram_type": "<script>alert(1)</script>"},
+        {"animation_type": "unbounded-provider-operation"},
+    ):
+        invalid_visual = client.post(
+            f"/api/v1/concepts/{concept_id}/visuals",
+            json={"format": "diagram", "options": options}, headers=headers,
+        )
+        assert invalid_visual.status_code == 422
+
     v_res = client.post(
         f"/api/v1/concepts/{concept_id}/visuals",
         json={"format": "diagram"},
@@ -209,7 +359,8 @@ def test_learning_and_visual_api_flow(client, make_user, monkeypatch):
     assert vid_res.status_code == 200
     vid_data = vid_res.get_json()
     if vid_data.get("status") == "confirmation_required":
-        assert "A diagram or animation explains" in vid_data["message"]
+        assert "A diagram or animation may explain" in vid_data["message"]
+        assert "narrated slides" in vid_data["message"]
         # Now force generation
         vid_forced = client.post(
             f"/api/v1/concepts/{concept_id}/visuals",

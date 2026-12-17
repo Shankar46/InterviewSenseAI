@@ -268,6 +268,9 @@ def test_adaptive_interview_api_lifecycle(client, make_user, provider):
     assert rep_data["overall_score"] >= 5
     assert "recommendation" in rep_data
     assert rep_data["breakdown"][0]["question"] == first_q["text"]
+    history = client.get("/api/v1/interviews/history", headers=headers)
+    assert history.status_code == 200
+    assert any(item["interview_id"] == chat_id and item["answer_count"] == 1 for item in history.get_json())
 
     # Starting again in this chat removes the prior adaptive state.
     provider.push(json.dumps({"question": "What is your approach to validating a model in production?"}))
@@ -280,3 +283,17 @@ def test_adaptive_interview_api_lifecycle(client, make_user, provider):
     restarted_events = client.get(f"/api/v1/interviews/{chat_id}", headers=headers).get_json()["events"]
     assert len(restarted_events) == 1
     assert restarted_events[0]["answer_text"] is None
+
+
+def test_hr_interview_starts_with_behavioral_competencies(client, make_user, provider, chat_id):
+    headers, _ = make_user()
+    provider.push(json.dumps({"question": "Tell me about a time you handled a disagreement on a team."}))
+    response = client.post(
+        "/api/v1/interviews",
+        json={"chat_id": chat_id, "role": "Machine Learning Engineer", "round_type": "hr"},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.get_json()
+    data = response.get_json()
+    assert {item["skill"] for item in data["competencies"]} == {"Behavioral Judgment", "Communication", "Ownership"}
+    assert data["current_question"]["skill"] == "Behavioral Judgment"

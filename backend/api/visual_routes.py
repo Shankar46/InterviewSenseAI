@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from backend.auth import login_required
 from backend.repositories import visual_repository
 from backend.services.learning import learning_service
+from backend.services.shared.job_queue import VisualQueueFull
 from backend.services.learning.concept_schema import VisualRequest
 from backend.rate_limit import rate_limit
 
@@ -35,6 +36,8 @@ def create_visual(concept_id):
         return jsonify(result), status_code
     except ValueError as ve:
         return jsonify({"error": {"code": "INVALID_REQUEST", "message": str(ve)}}), 400
+    except VisualQueueFull:
+        return jsonify({"error": {"code": "VISUAL_QUEUE_FULL", "message": "Visual generation is busy. Please retry shortly."}}), 503
     except Exception as exc:
         logger.exception("Failed to request visual: %s", exc)
         return jsonify({"error": {"code": "VISUAL_GENERATION_FAILED", "message": "Visual generation failed. Please try again."}}), 500

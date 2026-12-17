@@ -3,7 +3,7 @@
   "private": true,
   "description": "Dev-only tooling: browser-side regression tests. The app itself has no build step.",
   "scripts": {
-    "test:frontend": "node frontend/tests/xss.test.js && node frontend/tests/auth.test.js"
+    "test:frontend": "node frontend/tests/xss.test.js && node frontend/tests/auth.test.js && node frontend/tests/career_days.test.js && node frontend/tests/lesson_review.test.js && node frontend/tests/student_goals_api.test.js && node frontend/tests/visual_xss.test.js && node frontend/tests/demo_profile.test.js && node frontend/tests/study_empty_state.test.js"
   },
   "devDependencies": {
     "dompurify": "3.4.17",

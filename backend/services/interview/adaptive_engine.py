@@ -15,6 +15,21 @@ DECISION_MOVE_TO_NEXT_SKILL = "MOVE_TO_NEXT_SKILL"
 
 # Default question templates per stage and skill
 _SKILL_QUESTION_BANKS: Dict[str, List[Dict[str, str]]] = {
+    "Behavioral Judgment": [
+        {"type": "fundamental", "text": "Tell me about a difficult decision you made with incomplete information. What did you consider, and what happened?"},
+        {"type": "practical", "text": "A teammate disagrees with your approach shortly before a deadline. How would you work through the disagreement?"},
+        {"type": "deep_dive", "text": "Looking back at a difficult decision, what evidence would make you change your choice?"},
+    ],
+    "Communication": [
+        {"type": "fundamental", "text": "Tell me about a time you explained a complex idea to someone with a different background."},
+        {"type": "practical", "text": "How would you explain a project delay to a stakeholder who expected delivery today?"},
+        {"type": "deep_dive", "text": "How do you check whether your explanation has been understood without making assumptions?"},
+    ],
+    "Ownership": [
+        {"type": "fundamental", "text": "Describe a mistake or missed commitment you took responsibility for. What did you do next?"},
+        {"type": "practical", "text": "You notice a serious issue outside your assigned work just before release. How do you respond?"},
+        {"type": "deep_dive", "text": "How do you balance taking ownership with escalating a risk you cannot resolve alone?"},
+    ],
     "Python": [
         {"type": "fundamental", "text": "Explain the difference between mutable and immutable objects in Python and give examples of each."},
         {"type": "understanding", "text": "What happens when a mutable default argument is passed into a function in Python, and how do you avoid unintended side effects?"},

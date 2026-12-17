@@ -179,3 +179,18 @@ def delete_visual_asset(visual_id: str, user_id: int) -> bool:
             return False
         conn.execute("DELETE FROM visual_assets WHERE id = ?", (visual_id,))
         return True
+
+
+def fail_stale_visual_jobs(max_age_minutes: int = 30) -> int:
+    """Expose abandoned worker jobs as failed after a worker restart."""
+    age = max(5, min(int(max_age_minutes), 24 * 60))
+    with get_connection() as conn:
+        cur = conn.execute(
+            """UPDATE visual_jobs
+               SET status = 'failed', progress = 0, stage = 'worker_restarted',
+                   error_code = 'WORKER_RESTARTED', updated_at = datetime('now')
+               WHERE status IN ('queued', 'processing')
+                 AND updated_at < datetime('now', ?)""",
+            (f"-{age} minutes",),
+        )
+        return cur.rowcount

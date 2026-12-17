@@ -18,7 +18,7 @@ const Chat = (() => {
     const text       = userInputEl.value.trim();
     const attachment = Store.getAttachment(chatId);
     const file       = mode === "study" ? (attachment?.file || null) : null;
-    const markMode   = document.getElementById("mode-select")?.value || "10 Marks";
+    const markMode   = mode === "study" ? "Explain" : "10 Marks";
 
     // Guards
     if (mode === "career" && !text) return;
@@ -99,21 +99,24 @@ const Chat = (() => {
         }
       }
 
-      // Study concept navigator & structured visual learning
-      if (mode === "study" && ["notes", "explainer", "research"].includes(task) && text && text !== "refresh_fetch") {
+      // Put the lesson visual immediately under the answer, before the detailed notes.
+      // Assignments/research retain their own workflow; they should not be mislabeled as lessons.
+      if (mode === "study" && task === "notes" && text && text !== "refresh_fetch" && data.lesson_ready !== false) {
         try {
           const learnData = await Api.createLearningSession({
             chatId,
             topic: text,
-            subject: "Computer Science",
+            subject: "General",
             mode: markMode,
-            sourceText: null,
+            sourceText: data.source_excerpt || "",
             notesText: responseText,
           });
           if (learnData && learnData.concepts && learnData.concepts.length > 0) {
             const wrap = document.getElementById("messages-wrap");
             if (wrap) {
-              UI.renderConceptViewer(learnData.concepts, wrap);
+              const assistantBubbles = wrap.querySelectorAll(".msg.assistant .bubble");
+              const visualHost = assistantBubbles[assistantBubbles.length - 1] || null;
+              UI.renderConceptViewer(learnData.concepts, wrap, { sourceExcerpt: data.source_excerpt || "", visualHost });
             }
           }
         } catch (learnErr) {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Build a learning plan, strengthen your skills, and practice interviews with InterviewSense—one workspace for study and career growth.">
+  <meta name="description" content="Build a learning plan, strengthen your skills, and practice interviews with InterviewSense — one workspace for study and career growth.">
   <title>InterviewSense — Learning and Career Growth</title>
 
   <!-- Fonts -->
@@ -11,24 +11,17 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;1,9..40,300&display=swap" rel="stylesheet">
 
-  <!-- Markdown renderer -->
-  <script src="https://cdn.jsdelivr.net/npm/marked@9.1.6/marked.min.js"
-          integrity="sha384-odPBjvtXVM/5hOYIr3A1dB+flh0c3wAT3bSesIOqEGmyUA4JoKf/YTWy0XKOYAY7"
-          crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js"
-          integrity="sha384-P0JNneQf81HOl9VwNXK76cQ9VMD6Nfsnepxb0cCOg8+UzEdzgPHAPV4wVQrvYQSx"
-          crossorigin="anonymous"></script>
-  <!-- Mermaid diagram renderer -->
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
-
+  <!-- Local, version-pinned Markdown renderer and sanitizer keep lessons readable offline. -->
+  <script src="vendor/marked-9.1.6.min.js"></script>
+  <script src="vendor/dompurify-3.4.17.min.js"></script>
   <!-- Styles -->
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261226">
 </head>
 <body>
 
-<!-- ══════════════════════════════════════════════════════════
+<!-- â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
      AUTHENTICATION SCREEN
-══════════════════════════════════════════════════════════ -->
+â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• -->
 <div id="auth-screen">
   <header class="site-header">
     <a class="site-brand" href="#home" aria-label="InterviewSense home">
@@ -218,9 +211,9 @@
   </footer>
 </div>
 
-<!-- ══════════════════════════════════════════════════════════
+<!-- â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
      GATEWAY
-══════════════════════════════════════════════════════════ -->
+â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• -->
 <div id="gateway">
   <div class="gw-inner">
     <header class="gw-header">
@@ -228,29 +221,50 @@
       <div class="gateway-settings-bar">
         <span id="gateway-user-badge" class="user-badge-text"><span id="gateway-username-display"></span></span>
         <span id="gateway-key-status" class="key-status-badge shared">Shared AI access</span>
+        <button id="gateway-profile-btn" class="settings-btn" type="button">Learning analysis</button>
         <button id="gateway-key-btn" class="settings-btn" type="button">API settings</button>
         <button id="gateway-logout-btn" class="settings-btn" type="button" title="Sign out">Sign out</button>
       </div>
     </header>
-    <h1 class="gw-title">Choose your workspace</h1>
-    <p class="gw-sub">
-      Continue studying, build skills for a role, or prepare for an interview.
-    </p>
+    <section class="gateway-hero" aria-labelledby="gateway-title">
+      <div class="gateway-hero-copy">
+        <p class="gateway-hero-kicker"><span aria-hidden="true"></span> A PERSONAL LEARNING WORKSPACE</p>
+        <h1 class="gw-title" id="gateway-title">A learning plan that moves with you.</h1>
+        <p class="gw-sub">Understand a topic, see how its ideas connect, and practise what you learned. Build career skills and interview confidence in the same place.</p>
+        <div class="gateway-hero-values" aria-label="Learning support">
+          <span>Clear explanations</span><span>Visual learning</span><span>Useful practice</span>
+        </div>
+      </div>
+      <aside class="gateway-learning-loop" aria-label="How a study lesson works: understand, visualize, practice">
+        <div class="gateway-loop-heading"><div><p>THE LEARNING LOOP</p><h2>Turn a question into understanding</h2></div><span class="gateway-loop-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4l3 2"/></svg></span></div>
+        <div class="gateway-loop-track">
+          <svg class="gateway-loop-connector" viewBox="0 0 360 32" preserveAspectRatio="none" aria-hidden="true"><path d="M23 16H337"/></svg>
+          <article class="gateway-loop-step"><span class="gateway-loop-index">01</span><strong>Understand</strong><small>Clear, guided notes</small></article>
+          <article class="gateway-loop-step"><span class="gateway-loop-index">02</span><strong>Visualize</strong><small>See how ideas connect</small></article>
+          <article class="gateway-loop-step"><span class="gateway-loop-index">03</span><strong>Practise</strong><small>Try it for yourself</small></article>
+        </div>
+        <div class="gateway-loop-footer"><span>Built around active learning</span><span aria-hidden="true">↗</span></div>
+      </aside>
+    </section>
+    <section id="home-learning-next" class="home-learning-next" aria-labelledby="home-learning-title" aria-live="polite">
+      <div><p class="student-profile-page-kicker">YOUR NEXT STEP</p><h2 id="home-learning-title">Loading your learning…</h2><p id="home-learning-reason">Checking saved lessons and recall reviews.</p></div>
+      <button id="home-learning-action" class="btn btn-primary" type="button" disabled>Loading</button>
+    </section>
     <div class="portal-grid">
       <button class="portal-card study" id="choose-study" type="button">
-        <div class="card-badge">ST</div>
+        <div class="card-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Z"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20M8 7h8M8 10h6"/></svg></div>
         <h3>Study &amp; Research</h3>
         <p>Turn study topics and documents into clear notes, assignments, and explanations.</p>
         <div class="card-arrow">Open study workspace</div>
       </button>
       <button class="portal-card career" id="choose-career" type="button">
-        <div class="card-badge">CA</div>
+        <div class="card-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19V5m0 14h16M7 15l4-4 3 2 5-6"/><path d="M15 7h4v4"/></svg></div>
         <h3>Career Roadmap</h3>
         <p>Build a practical learning plan for your target role and track your progress.</p>
         <div class="card-arrow">View your roadmap</div>
       </button>
       <button class="portal-card interview" id="choose-interview" type="button">
-        <div class="card-badge">IV</div>
+        <div class="card-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="m10 10 5 2.5-5 2.5v-5ZM8 3h8"/></svg></div>
         <h3>Interview Practice</h3>
         <p>Practice role-relevant questions and review feedback on your answers.</p>
         <div class="card-arrow">Start practicing</div>
@@ -259,9 +273,9 @@
   </div>
 </div>
 
-<!-- ══════════════════════════════════════════════════════════
+<!-- â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
      APP SHELL
-══════════════════════════════════════════════════════════ -->
+â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• -->
 <div id="app">
 
   <!-- TOPBAR -->
@@ -272,6 +286,7 @@
 
     <div class="topbar-actions">
       <span id="topbar-user-badge" class="user-badge-text"><span id="topbar-username-display"></span></span>
+      <button class="tb-btn" id="topbar-profile-btn" type="button">Analysis</button>
       <button class="tb-btn" id="voice-toggle-btn" style="display:none;" title="Toggle speech output">Voice on</button>
       <button class="tb-btn" id="ide-toggle-btn" style="display:none" title="Toggle code editor">Editor</button>
       <button class="tb-btn" id="weekly-interview-btn" style="display:none;" title="Complete this interview practice to update your weekly progress.">Weekly practice</button>
@@ -284,6 +299,39 @@
       <button class="tb-btn" id="logout-btn" type="button" title="Sign out">Sign out</button>
     </div>
   </div>
+
+  <section id="student-progress-page" class="student-profile-view" style="display:none;" aria-labelledby="student-profile-title" tabindex="-1">
+    <header class="student-profile-page-header">
+      <div><p class="student-profile-page-kicker">YOUR LEARNING</p><h1 id="student-profile-title">Learning analysis</h1></div>
+      <button class="btn btn-secondary" id="student-profile-close" type="button" aria-label="Back to learning workspace">Back to learning</button>
+    </header>
+    <div class="student-profile-page-body">
+      <p id="student-profile-summary" aria-live="polite">Loading your profile…</p>
+      <section class="student-analysis-panel" aria-labelledby="student-analysis-title">
+        <div class="student-goals-heading"><div><p class="student-profile-page-kicker">BASED ON YOUR WORK</p><h2 id="student-analysis-title">Strengths and areas to improve</h2></div><p>Uses scored quizzes and interview evaluations saved to your private profile. Each insight shows how many results support it.</p></div>
+        <label class="iw-consent-row" for="student-profile-consent">
+          <input id="student-profile-consent" type="checkbox">
+          <span><strong>Build my private evidence profile</strong><small>When enabled, Zora summarizes your saved quiz, practice, recall, and interview evidence. It stays private to your account and can be disabled here.</small></span>
+        </label>
+        <div id="student-profile-stats" class="student-profile-stats" aria-live="polite"></div>
+        <div id="student-profile-skill-analysis" class="student-profile-skill-analysis" aria-live="polite"></div>
+        <section id="student-profile-analysis" class="student-profile-analysis" aria-live="polite"></section>
+      </section>
+      <section class="student-goals-panel" aria-labelledby="student-goals-title">
+        <div class="student-goals-heading"><div><p class="student-profile-page-kicker">YOUR DIRECTION</p><h2 id="student-goals-title">What are you working toward?</h2></div><p>Choose a learning goal and optional target date. Edit, pause, or complete it as your plans change.</p></div>
+        <form id="student-goal-form" class="student-goal-form">
+          <label>Learning goal<input id="student-goal-title" type="text" maxlength="160" required placeholder="e.g. Build a small Python app using functions"></label>
+          <label>Target date <span>(optional)</span><input id="student-goal-date" type="date"></label>
+          <button class="btn btn-primary" type="submit">Save goal</button>
+        </form>
+        <div id="student-goal-list" class="student-goal-list" aria-live="polite"></div>
+      </section>
+      <div class="student-profile-privacy-actions">
+        <button class="btn btn-secondary" id="student-profile-export" type="button">Download my data</button>
+        <div><button class="btn btn-danger" id="student-profile-clear-evidence" type="button">Clear assessment evidence</button><small>Removes saved practice, quiz, recall, and interview score evidence and turns this profile off. Lessons and plans stay.</small></div>
+      </div>
+    </div>
+  </section>
 
   <!-- BODY -->
   <div class="main-layout">
@@ -327,6 +375,23 @@
               <input type="text" class="ic-input" id="ic-company" placeholder="e.g. Google" autocomplete="off">
             </div>
           </div>
+          <div class="ic-row">
+            <div class="ic-field">
+              <label class="ic-label" for="ic-round">Interview type</label>
+              <select class="ic-input" id="ic-round">
+                <option value="tech">Technical interview</option>
+                <option value="hr">Behavioral / HR interview</option>
+              </select>
+            </div>
+            <div class="ic-field">
+              <label class="ic-label" for="ic-difficulty">Practice difficulty</label>
+              <select class="ic-input" id="ic-difficulty">
+                <option value="foundational">Foundational</option>
+                <option value="intermediate" selected>Intermediate</option>
+                <option value="challenging">Challenging</option>
+              </select>
+            </div>
+          </div>
           <details class="ic-optional-context">
             <summary>Tailor the interview (optional)</summary>
             <p class="ic-context-note">Choose a round or add a job description or resume for more targeted questions.</p>
@@ -336,13 +401,6 @@
                 <select class="ic-input" id="ic-domain">
                   <option value="it">IT / Technical (e.g. Software, ML Engineer)</option>
                   <option value="non-it">Non-IT (e.g. Business Analyst, Consulting)</option>
-                </select>
-              </div>
-              <div class="ic-field">
-                <label class="ic-label" for="ic-round">Round type</label>
-                <select class="ic-input" id="ic-round">
-                  <option value="tech">Technical / Functional Round</option>
-                  <option value="hr">HR / Managerial Round</option>
                 </select>
               </div>
             </div>
@@ -371,6 +429,11 @@
               </div>
             </div>
           </details>
+          <label class="iw-consent-row">
+            <input id="iw-eye-coach-consent" type="checkbox">
+            <span><strong>Enable optional camera-facing coaching</strong><small>Video frames and landmarks stay on this device and are not saved or uploaded. The model is downloaded from Google; its library may send usage and performance metrics. This approximate practice cue is not an interview score.</small></span>
+          </label>
+          <div class="iw-performance-history" id="iw-performance-history" aria-live="polite"></div>
           <div class="ic-actions">
             <button class="ic-start-btn" id="ic-start-btn" type="button">Start interview practice</button>
             <button class="ic-minimize-btn" id="ic-minimize-btn" type="button">Minimize</button>
@@ -379,11 +442,70 @@
         </div>
       </div>
 
+      <!-- Full-screen interview stage with voice controls and a local camera picture-in-picture. -->
+      <section class="iw-interview-stage" id="iw-interview-stage" aria-label="Interview room">
+        <article class="iw-video-tile iw-ai-tile">
+          <div class="iw-stage-brand">Interview<span>Sense</span></div>
+          <div class="iw-stage-utilities">
+            <div class="iw-stage-progress" id="iw-stage-progress">Question 1</div>
+            <button class="iw-audio-toggle" id="iw-audio-toggle" type="button" aria-pressed="false">Voice on</button>
+          </div>
+          <div class="iw-stage-question-panel">
+            <div class="iw-stage-kicker"><span class="iw-live-dot"></span><span id="iw-stage-status">Interviewer ready</span></div>
+            <p class="iw-stage-question" id="iw-stage-question">Your first interview question will appear here.</p>
+            <div class="iw-recording-state" id="iw-recording-state" aria-live="polite">
+              <span class="iw-recording-dot"></span>
+              <span id="iw-recording-label">Tap the microphone when you are ready to answer.</span>
+            </div>
+            <p class="iw-live-transcript" id="iw-live-transcript" aria-live="polite"></p>
+            <button class="iw-voice-cta" id="iw-mic-btn" type="button" aria-pressed="false">
+              <span class="iw-mic-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/></svg></span>
+              <span id="iw-mic-label">Start speaking</span>
+            </button>
+            <div class="mic-status-bar" id="iw-mic-status" style="display:none" aria-live="polite">Listening to your answer… tap Stop &amp; submit when finished.</div>
+          </div>
+          <div class="iw-ai-scene" id="iw-ai-scene" aria-hidden="true">
+            <div class="iw-ai-window-glow"></div>
+            <svg class="iw-ai-portrait" viewBox="0 0 360 300" role="img" aria-label="Illustrated AI interviewer">
+              <defs><linearGradient id="iwPortraitBg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e9d7c3"/><stop offset="1" stop-color="#9fc0ae"/></linearGradient><linearGradient id="iwJacket" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#243c32"/><stop offset="1" stop-color="#10251e"/></linearGradient></defs>
+              <rect width="360" height="300" fill="url(#iwPortraitBg)"/><path d="M0 0h85v300H0zm278 0h82v300h-82z" fill="#ffffff" opacity=".18"/><circle cx="284" cy="50" r="38" fill="#fff" opacity=".2"/>
+              <path d="M78 300c7-69 39-101 102-101s95 32 102 101" fill="url(#iwJacket)"/><path d="M145 199h70l20 101h-110z" fill="#f7f4ec"/><path d="M130 111c0-43 19-68 51-68 36 0 55 25 55 69v32c0 37-26 65-55 65-29 0-51-27-51-65z" fill="#e2ae8e"/><path d="M126 122c-8-61 17-91 58-91 46 0 68 29 57 92l-12-39c-28 8-55 4-82-8l-10 47z" fill="#342a28"/><path d="M142 122c8-5 18-5 26 0m30 0c8-5 18-5 26 0" fill="none" stroke="#46332f" stroke-width="4" stroke-linecap="round"/><ellipse cx="155" cy="132" rx="4" ry="3" fill="#26342c"/><ellipse cx="211" cy="132" rx="4" ry="3" fill="#26342c"/><path d="M164 164c10 9 27 9 38 0" fill="none" stroke="#a95453" stroke-width="4" stroke-linecap="round"/><path d="M111 300l26-81 43 24 43-24 29 81" fill="#355b49"/>
+            </svg>
+          </div>
+          <div class="iw-tile-top"><span class="iw-live-dot"></span><span>AI interviewer</span><span class="iw-live-label" id="iw-ai-status">READY</span></div>
+        </article>
+        <article class="iw-video-tile iw-candidate-tile iw-camera-pip">
+          <div class="iw-candidate-placeholder" id="iw-candidate-placeholder"><div class="iw-camera-symbol"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="m16 10 5-3v10l-5-3" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></div><strong>Your camera is off</strong><span>Turn on your camera when you are ready.</span></div>
+          <video id="iw-camera-video" autoplay muted playsinline aria-label="Your local camera preview"></video>
+          <div class="iw-tile-top"><span class="iw-local-dot"></span><span>You</span><span class="iw-live-label" id="iw-eye-status">CAMERA OFF</span></div>
+          <div class="iw-tile-caption iw-controls-caption">
+            <div><strong>Your camera</strong><span id="iw-eye-feedback">Optional self-view</span></div>
+            <button class="iw-camera-toggle" id="iw-camera-toggle" type="button" aria-pressed="false">Turn camera on</button>
+          </div>
+        </article>
+      </section>
+
+      <section class="iw-performance-dashboard" id="iw-performance-dashboard" aria-labelledby="iw-dashboard-title">
+        <div class="iw-dashboard-heading">
+          <div>
+            <p class="iw-dashboard-eyebrow">YOUR PROGRESS</p>
+            <h2 id="iw-dashboard-title">Interview performance</h2>
+            <p>Each completed practice session adds to your personal progress record.</p>
+          </div>
+          <button class="iw-dashboard-new" id="iw-dashboard-new" type="button">New interview</button>
+        </div>
+        <div class="iw-dashboard-metrics" id="iw-dashboard-metrics" aria-live="polite"></div>
+        <div class="iw-dashboard-history-wrap">
+          <h3>Recent sessions</h3>
+          <div class="iw-dashboard-history" id="iw-dashboard-history"></div>
+        </div>
+      </section>
+
       <!-- CAREER CONFIG BAR -->
       <div id="career-config-bar">
         <div class="cc-field cc-role-field">
-          <label class="cc-label" for="cc-role">Target role</label>
-          <input type="text" class="cc-input" id="cc-role" value="Python Developer" size="20" placeholder="e.g. Python Developer">
+          <label class="cc-label" for="cc-role">What do you want to learn?</label>
+          <input type="text" class="cc-input" id="cc-role" value="Python Developer" size="20" placeholder="e.g. Machine Learning, Python foundations">
         </div>
         <details class="cc-preferences">
           <summary>Plan preferences</summary>
@@ -423,19 +545,19 @@
 
       <!-- STUDY TOOLBAR -->
       <div id="study-toolbar">
-        <button class="task-pill active" data-task="notes"      type="button">Notes</button>
-        <button class="task-pill"        data-task="assignment" type="button">Assignment help</button>
-        <button class="task-pill"        data-task="research"   type="button">Research paper</button>
-        <button class="task-pill"        data-task="report"     type="button">Report</button>
-        <button class="task-pill"        data-task="explainer"  type="button">Explainer</button>
-        <label class="mode-select-wrap" id="mode-select-wrap">
-          <span>Answer length</span>
-          <select id="mode-select" class="mode-select">
-            <option>2 Marks</option>
-            <option>5 Marks</option>
-            <option selected>10 Marks</option>
-          </select>
-        </label>
+        <div class="study-mode-info" aria-live="polite">
+          <strong id="study-mode-title">Study notes</strong>
+          <span id="study-mode-description">Clear step-by-step explanations, examples, and key takeaways.</span>
+        </div>
+        <button id="study-notes-return" class="study-notes-return" type="button" hidden>Study notes</button>
+        <details class="study-writing-tools" id="study-writing-tools">
+          <summary>Academic writing</summary>
+          <div class="study-writing-menu" role="group" aria-label="Academic writing tools">
+            <button class="study-tool-button" data-task="assignment" type="button">Assignment help</button>
+            <button class="study-tool-button" data-task="research" type="button">Research guidance</button>
+            <button class="study-tool-button" data-task="report" type="button">Report writing</button>
+          </div>
+        </details>
       </div>
       <!-- CHAT VIEW -->
       <div id="chat-view">
@@ -519,30 +641,17 @@
           </div>
 
           <!-- Message input -->
-          <textarea id="user-input" rows="1" placeholder="Ask anything academic, upload a PDF, or request notes…"></textarea>
+          <textarea id="user-input" rows="1" placeholder="What would you like to understand? Ask a question or attach your study material…"></textarea>
 
           <!-- Send -->
           <button class="send-btn" id="send-btn" type="button" title="Send">Send</button>
         </div>
       </div>
 
-      <!-- INTERVIEW INPUT ZONE -->
-      <div class="input-zone interview-input-zone" id="interview-input-zone" style="display:none">
-        <div class="input-row">
-          <button class="mic-btn" id="iw-mic-btn" type="button" title="Speak answer">Speak</button>
-          <textarea class="iw-answer-input" id="iw-answer-input" rows="2" placeholder="Speak your answer or type it here…"></textarea>
-          <button class="send-btn iw-send-btn" id="iw-send-btn" type="button" title="Submit answer">Submit</button>
-        </div>
-        <div class="mic-status-bar" id="iw-mic-status" style="display: none;">
-          <span class="mic-dot"></span> Listening… select Stop when you’re ready to submit.
-        </div>
-        <div class="iw-interview-options">
-          <button class="iw-camera-toggle" id="iw-camera-toggle" type="button" aria-pressed="false">Camera preview</button>
-          <span class="iw-camera-privacy">Optional self-view only. Video stays on this device and is not recorded or uploaded.</span>
-        </div>
-        <div class="iw-camera-preview" id="iw-camera-preview" style="display:none">
-          <video id="iw-camera-video" autoplay muted playsinline aria-label="Local camera self-view"></video>
-        </div>
+      <!-- Internal speech-recognition buffer; interview answers are submitted by voice only. -->
+      <div class="interview-input-zone" id="interview-input-zone" style="display:none" aria-hidden="true">
+        <textarea id="iw-answer-input" tabindex="-1"></textarea>
+        <button class="send-btn iw-send-btn" id="iw-send-btn" type="button" tabindex="-1">Submit answer</button>
       </div>
 
     </div><!-- /content-area -->
@@ -603,7 +712,7 @@
   <div class="modal-confirm-card">
     <h3 class="modal-confirm-title">Visual Format Advisory</h3>
     <p class="modal-confirm-desc" id="visual-confirm-desc">
-      A diagram or interactive animation explains this concept faster and clearer. Generate a video anyway?
+      A diagram or interactive animation may explain this concept more clearly. Create narrated slides anyway?
     </p>
     <div class="modal-confirm-actions">
       <button class="btn btn-secondary" id="vc-cancel-btn" type="button">Use Diagram</button>
@@ -625,7 +734,7 @@
         <span class="visual-format-label">Select Format:</span>
         <button class="vf-btn" data-format="diagram" id="vam-fmt-diagram" type="button">Diagram</button>
         <button class="vf-btn" data-format="animation" id="vam-fmt-animation" type="button">Animation</button>
-        <button class="vf-btn vf-video" data-format="video" id="vam-fmt-video" type="button">Video</button>
+        <button class="vf-btn vf-video" data-format="video" id="vam-fmt-video" type="button">Narrated slides</button>
       </div>
 
       <!-- Stage & Canvas -->
@@ -682,15 +791,15 @@
 <!-- Toast container -->
 <div id="toast-container"></div>
 
-<!-- ── Scripts (order matters) ───────────────────────────── -->
-<script src="scripts/config.js?v=20260625"></script>
-<script src="scripts/store.js?v=20260625"></script>
-<script src="scripts/auth.js?v=20260625"></script>
-<script src="scripts/api.js?v=20260625"></script>
-<script src="scripts/ui.js?v=20260625"></script>
-<script src="scripts/chat.js?v=20260625"></script>
-<script src="scripts/interview.js?v=20260625"></script>
-<script src="scripts/app.js?v=20260625"></script>
+<!-- â”€â”€ Scripts (order matters) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
+<script src="scripts/config.js?v=20261226"></script>
+<script src="scripts/store.js?v=20261226"></script>
+<script src="scripts/auth.js?v=20261226"></script>
+<script src="scripts/api.js?v=20261226"></script>
+<script src="scripts/ui.js?v=20261226"></script>
+<script src="scripts/chat.js?v=20261226"></script>
+<script src="scripts/interview.js?v=20261226"></script>
+<script src="scripts/app.js?v=20261226"></script>
 
 </body>
 </html>

@@ -35,9 +35,12 @@ USER_SCOPED = {
     # Blueprint v1 routes
     ("POST", "/api/v1/learning/sessions"),
     ("GET", "/api/v1/learning/sessions/<session_id>"),
+    ("GET", "/api/v1/interviews/history"),
     ("GET", "/api/v1/learning/sessions/<session_id>/concepts"),
     ("GET", "/api/v1/learning/concepts/<concept_id>"),
     ("PATCH", "/api/v1/learning/concepts/<concept_id>/progress"),
+    ("GET", "/api/v1/learning/reviews/due"),
+    ("POST", "/api/v1/learning/concepts/<concept_id>/reviews"),
     ("POST", "/api/v1/concepts/<concept_id>/visuals"),
     ("GET", "/api/v1/visual-jobs/<job_id>"),
     ("GET", "/api/v1/concepts/<concept_id>/visuals"),
@@ -48,8 +51,19 @@ USER_SCOPED = {
     ("GET", "/api/v1/roadmaps/by-chat/<chat_id>"),
     ("GET", "/api/v1/roadmaps/<roadmap_id>"),
     ("GET", "/api/v1/roadmaps/<roadmap_id>/days/<int:day>"),
+    ("PATCH", "/api/v1/roadmaps/<roadmap_id>/days/<int:day>/schedule"),
+    ("POST", "/api/v1/roadmaps/<roadmap_id>/days/<int:day>/practice-attempts"),
+    ("POST", "/api/v1/roadmaps/<roadmap_id>/days/<int:day>/quiz-attempts"),
     ("POST", "/api/v1/resources/verify"),
     ("POST", "/api/v1/roadmaps/<roadmap_id>/progress"),
+    ("GET", "/api/v1/profile"),
+    ("GET", "/api/v1/profile/export"),
+    ("PUT", "/api/v1/profile/consent"),
+    ("DELETE", "/api/v1/profile/evidence"),
+    ("GET", "/api/v1/profile/goals"),
+    ("POST", "/api/v1/profile/goals"),
+    ("PATCH", "/api/v1/profile/goals/<goal_id>"),
+    ("DELETE", "/api/v1/profile/goals/<goal_id>"),
 }
 
 # how the route receives the chat id: "form", "query", "path" or "json"

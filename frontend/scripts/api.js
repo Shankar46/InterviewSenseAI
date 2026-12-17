@@ -22,6 +22,7 @@ const Api = (() => {
   const mockInterviews = new Map();
   const mockLearningSessions = new Map();
   const MOCK_STORAGE_PREFIX = "isai-demo";
+  const MOCK_PROFILE_ID = "demo_student";
   const mockQuestions = [
     { type: "jd", question: "How would you design a reliable service for this role?" },
     { type: "resume", question: "Tell me about a project where you solved a difficult technical problem." },
@@ -56,6 +57,99 @@ const Api = (() => {
     } catch (error) {
       console.warn("[Demo] Could not clear mock state:", error);
     }
+  }
+
+  function _mockStudentProfile() {
+    const saved = _readMockState("profile", MOCK_PROFILE_ID);
+    const profile = saved && typeof saved === "object" ? saved : {
+      profile: { full_name: "Demo Student" },
+      evidence_profile_enabled: false,
+      stats: { concepts_completed: 0, concepts_in_progress: 0, active_roadmaps: 0, completed_roadmaps: 0 },
+      skills: [], interviews: [], concept_evidence: [], reviews_due: [], reviews_upcoming: [],
+      activity: [], learning_checks: [],
+      next_action: { title: "Start with one lesson", reason: "Ask about a topic to create your first learning example.", basis: "No demo evidence saved yet" },
+    };
+    const reviews = _mockReviews();
+    const latest = _mockLatestReviews();
+    const interviewHistory = _mockAdaptiveInterviewHistory();
+    const now = Date.now();
+    profile.reviews_due = latest.filter(review => Date.parse(review.next_due_at) <= now).map(review => ({
+      concept_id: review.concept_id, chat_id: review.chat_id, title: review.title, topic: review.topic, due_at: review.next_due_at,
+    }));
+    profile.reviews_upcoming = latest.filter(review => Date.parse(review.next_due_at) > now).map(review => ({
+      concept_id: review.concept_id, chat_id: review.chat_id, title: review.title, topic: review.topic, due_at: review.next_due_at,
+    }));
+    const nextReview = profile.reviews_due[0] || profile.reviews_upcoming[0];
+    if (nextReview) {
+      const isDue = profile.reviews_due.length > 0;
+      profile.next_action = {
+        title: isDue ? `Review ${nextReview.title}` : `Revisit ${nextReview.title}`,
+        reason: isDue ? "Your recall review is due." : `Your next recall check is scheduled for ${String(nextReview.due_at).slice(0, 10)}.`,
+        basis: "Your saved recall schedule",
+      };
+    } else if (!profile.concept_evidence?.length) {
+      profile.next_action = { title: "Start with one lesson", reason: "Ask about a topic to create your first learning example.", basis: "No demo evidence saved yet" };
+    }
+    if (profile.evidence_profile_enabled) {
+      profile.interviews = interviewHistory;
+      const evidence = new Map();
+      for (const review of reviews) {
+        if (!evidence.has(review.concept_id)) evidence.set(review.concept_id, {
+          concept_id: review.concept_id, title: review.title, topic: review.topic, subject: "Study",
+          status: "in_progress", evidence_note: "Saved recall answer and learner self-rating. This is not an AI grade.",
+          progress_updated_at: review.created_at, recall_attempts: [],
+        });
+        evidence.get(review.concept_id).recall_attempts.push({
+          answer_text: review.answer_text, recall_rating: review.recall_rating,
+          created_at: review.created_at, next_due_at: review.next_due_at,
+        });
+      }
+      profile.concept_evidence = [...evidence.values()];
+      profile.stats = { ...profile.stats, concepts_in_progress: Math.max(Number(profile.stats?.concepts_in_progress) || 0, profile.concept_evidence.length) };
+    } else {
+      profile.concept_evidence = [];
+      profile.interviews = [];
+    }
+    if (!nextReview && interviewHistory.length) {
+      profile.next_action = {
+        title: "Practise your next interview answer",
+        reason: "Review the saved sample feedback and apply one improvement in another practice round.",
+        basis: "Your completed interview practice",
+      };
+    }
+    return profile;
+  }
+
+  function _mockStudentGoals() {
+    const saved = _readMockState("goals", MOCK_PROFILE_ID);
+    return Array.isArray(saved) ? saved : [];
+  }
+
+  function _mockReviews() {
+    const saved = _readMockState("reviews", MOCK_PROFILE_ID);
+    return Array.isArray(saved) ? saved : [];
+  }
+
+  function _mockLatestReviews() {
+    const latest = new Map();
+    for (const review of _mockReviews()) latest.set(review.concept_id, review);
+    return [...latest.values()].sort((a, b) => String(a.next_due_at).localeCompare(String(b.next_due_at)));
+  }
+
+  function _mockAdaptiveInterviewHistory() {
+    if (typeof Store === "undefined" || typeof Store.getChatIds !== "function") return [];
+    return Store.getChatIds().map(chatId => ({ chatId, state: _readMockState("adaptive-interview", chatId) }))
+      .filter(item => (item.state?.completed || item.state?.currentQuestion === null) && Array.isArray(item.state.answers) && item.state.answers.length)
+      .map(({ chatId, state }) => ({
+        interview_id: chatId,
+        role: state.role,
+        company: state.company,
+        status: "completed",
+        answer_count: state.answers.length,
+        average_score: Math.round(state.answers.reduce((sum, answer) => sum + Number(answer.score || 0), 0) / state.answers.length * 10) / 10,
+        updated_at: state.updated_at || state.created_at || "",
+      }))
+      .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
   }
 
   function _mockTracker(chatId) {
@@ -93,7 +187,7 @@ const Api = (() => {
     const subject = (topic || file?.name || "your study topic").trim();
     const request = subject.toLowerCase();
     const taskName = {
-      notes: `${mode || "10 Marks"} exam notes`,
+      notes: "clear explanation and study notes",
       assignment: "assignment support",
       research: "research paper guidance",
       report: "report writing support",
@@ -102,7 +196,7 @@ const Api = (() => {
     let guidance = "";
 
     if (task === "notes") {
-      guidance = `### Study plan\n1. Identify the examinable ideas in ${subject}.\n2. Review one idea at a time and connect it to an example.\n3. Recall the key points before checking your notes.\n\nAsk for a quiz or a topic-by-topic breakdown whenever you need one.`;
+      guidance = `### Explanation\nExplain ${subject} in clear steps, then connect it to a concrete example.\n\n### Key takeaway\nSummarize the main idea in a sentence the student can review later.`;
     } else if (task === "assignment") {
       const step = /review|feedback|proofread|improve/.test(request)
         ? "Check whether each paragraph makes a clear claim, supports it with evidence, and answers the brief."
@@ -182,28 +276,42 @@ const Api = (() => {
   }
 
   function _mockConcepts(topic, chatId) {
-    const label = (topic || "your study topic").trim().slice(0, 80) || "your study topic";
+    const rawTopic = (topic || "your study topic").trim();
+    const label = rawTopic
+      .replace(/^(?:please\s+)?(?:explain|teach me about|help me understand|show me)\s+/i, "")
+      .replace(/\s+(?:with|using)\s+(?:a\s+)?(?:visual|simple|real[ -]life|short).*/i, "")
+      .replace(/[.!?]+$/, "")
+      .trim().slice(0, 60) || "your study topic";
+    const displayLabel = label.charAt(0).toUpperCase() + label.slice(1);
+    const normalizedLabel = label.toLowerCase();
+    const keyPoints = /photosynthesis/.test(normalizedLabel)
+      ? ["Leaves absorb sunlight", "Water and carbon dioxide become sugar", "Oxygen is released"]
+      : /binary search/.test(normalizedLabel)
+        ? ["Check the middle value", "Keep the half that can contain the target", "Repeat until found or empty"]
+        : /loop|iteration/.test(normalizedLabel)
+          ? ["Take the next item", "Run the loop body for that item", "Stop when no items remain"]
+          : ["Identify the main parts", "Describe how the parts relate", "Use an example to check your understanding"];
     return [
       {
         concept_id: `demo-${chatId}-1`,
-        title: `${label}: key idea`,
+        title: `${displayLabel}: key idea`,
         difficulty: "beginner",
         estimated_minutes: 8,
-        definition: `A starting point for understanding ${label}.`,
-        explanation: `In this demo, connect ${label} to its basic inputs, process, and results. Then explain how each part affects the others.`,
-        key_points: ["Identify the main parts", "Describe how the parts relate", "Use an example to check your understanding"],
-        example: `Write a short real-world example of ${label}.`,
+        definition: `A starting point for understanding ${displayLabel}.`,
+        explanation: `In this demo, connect ${displayLabel} to its basic inputs, process, and results. Then explain how each part affects the others.`,
+        key_points: keyPoints,
+        example: `Write a short real-world example of ${displayLabel}.`,
         visual_recommendation: { recommended: ["diagram", "animation"] },
       },
       {
         concept_id: `demo-${chatId}-2`,
-        title: `${label}: practical application`,
+        title: `${displayLabel}: practical application`,
         difficulty: "intermediate",
         estimated_minutes: 10,
-        definition: `A practical way to apply ${label}.`,
+        definition: `A practical way to apply ${displayLabel}.`,
         explanation: `Use the core idea to reason through a small example. State your assumptions, work through the steps, and check the outcome.`,
         key_points: ["Start with a clear goal", "Show each reasoning step", "Review the result"],
-        example: `Apply ${label} to a small practice problem.`,
+        example: `Apply ${displayLabel} to a small practice problem.`,
         visual_recommendation: { recommended: ["diagram", "video"] },
       },
     ];
@@ -246,7 +354,7 @@ const Api = (() => {
     }
     return {
       metadata: {
-        svg: '<svg viewBox="0 0 640 220" role="img" aria-label="Concept process diagram"><rect x="20" y="70" width="160" height="80" rx="14" fill="#edf4e9" stroke="#4b875b"/><rect x="240" y="70" width="160" height="80" rx="14" fill="#edf4e9" stroke="#4b875b"/><rect x="460" y="70" width="160" height="80" rx="14" fill="#edf4e9" stroke="#4b875b"/><path d="M180 110h60M400 110h60" stroke="#1d503b" stroke-width="3"/><text x="100" y="116" text-anchor="middle" fill="#1a2a21" font-size="16">Inputs</text><text x="320" y="116" text-anchor="middle" fill="#1a2a21" font-size="16">Process</text><text x="540" y="116" text-anchor="middle" fill="#1a2a21" font-size="16">Outcome</text></svg>',
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 220" role="img" aria-label="Concept process diagram"><rect x="20" y="70" width="160" height="80" rx="14" fill="#edf4e9" stroke="#4b875b"/><rect x="240" y="70" width="160" height="80" rx="14" fill="#edf4e9" stroke="#4b875b"/><rect x="460" y="70" width="160" height="80" rx="14" fill="#edf4e9" stroke="#4b875b"/><path d="M180 110h60M400 110h60" stroke="#1d503b" stroke-width="3"/><text x="100" y="116" text-anchor="middle" fill="#1a2a21" font-size="16">Inputs</text><text x="320" y="116" text-anchor="middle" fill="#1a2a21" font-size="16">Process</text><text x="540" y="116" text-anchor="middle" fill="#1a2a21" font-size="16">Outcome</text></svg>',
       },
     };
   }
@@ -284,7 +392,9 @@ const Api = (() => {
     const userApiKey = localStorage.getItem("user_groq_api_key");
     const pathname = new URL(url, window.location.href).pathname;
     const isAdaptiveAnswer = /^\/api\/v1\/interviews\/[^/]+\/answers$/.test(pathname);
-    if (userApiKey && (AI_ENDPOINTS.has(pathname) || isAdaptiveAnswer)) {
+    const isRoadmapQuiz = /^\/api\/v1\/roadmaps\/[^/]+\/days\/\d+\/quiz-attempts$/.test(pathname);
+    const isPracticeAttempt = /^\/api\/v1\/roadmaps\/[^/]+\/days\/\d+\/practice-attempts$/.test(pathname);
+    if (userApiKey && (AI_ENDPOINTS.has(pathname) || isAdaptiveAnswer || isRoadmapQuiz || isPracticeAttempt)) {
       options.headers["X-Groq-API-Key"] = userApiKey.trim();
     }
 
@@ -664,12 +774,12 @@ const Api = (() => {
     return res.json();
   }
 
-  async function updateConceptProgress(conceptId, { status, masteryScore }) {
+  async function updateConceptProgress(conceptId, { status }) {
     if (CONFIG.MOCK_MODE) {
       const concept = await getConcept(conceptId);
       if (!concept) throw new Error("Demo concept not found.");
       concept.status = status;
-      concept.mastery_score = masteryScore;
+      concept.mastery_score = null;
       for (const chatId of Store.getChatIds()) {
         const concepts = _readMockState("concepts", chatId) || [];
         const index = concepts.findIndex(item => item.concept_id === conceptId);
@@ -679,15 +789,58 @@ const Api = (() => {
           break;
         }
       }
-      return { concept_id: conceptId, status, mastery_score: masteryScore };
+      return { concept_id: conceptId, status, mastery_score: null };
     }
     const res = await _fetch(_url(`/api/v1/learning/concepts/${encodeURIComponent(conceptId)}/progress`), {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status, mastery_score: masteryScore }),
+      body: JSON.stringify({ status }),
       timeout: 10000,
     });
     if (!res.ok) throw new Error("Could not update concept progress");
+    return res.json();
+  }
+
+  async function submitConceptReview(conceptId, { answerText, recallRating }) {
+    if (CONFIG.MOCK_MODE) {
+      const intervalDays = recallRating === "again" ? 1 : recallRating === "hard" ? 3 : 7;
+      const concept = await getConcept(conceptId);
+      const createdAt = new Date().toISOString();
+      const review = {
+        concept_id: conceptId, title: concept?.title || "Study concept",
+        topic: concept?.title || "Study concept", chat_id: null, answer_text: String(answerText || "").trim(),
+        recall_rating: recallRating, interval_days: intervalDays,
+        created_at: createdAt,
+        next_due_at: new Date(Date.now() + intervalDays * 86400000).toISOString(),
+      };
+      for (const chatId of Store.getChatIds()) {
+        const session = _readMockState("learning-session", chatId);
+        if (session?.concepts?.some(item => item.concept_id === conceptId)) {
+          review.topic = session.topic || review.topic;
+          review.chat_id = chatId;
+          break;
+        }
+      }
+      const reviews = _mockReviews();
+      reviews.push(review);
+      _writeMockState("reviews", MOCK_PROFILE_ID, reviews);
+      return { review };
+    }
+    const res = await _fetch(_url(`/api/v1/learning/concepts/${encodeURIComponent(conceptId)}/reviews`), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answer_text: answerText, recall_rating: recallRating }), timeout: 15000,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error?.message || "Could not save your recall review.");
+    return data;
+  }
+
+  async function getDueConceptReviews() {
+    if (CONFIG.MOCK_MODE) return { reviews: _mockLatestReviews()
+      .filter(review => Date.parse(review.next_due_at) <= Date.now())
+      .map(review => ({ concept_id: review.concept_id, chat_id: review.chat_id, title: review.title, topic: review.topic, due_at: review.next_due_at })) };
+    const res = await _fetch(_url("/api/v1/learning/reviews/due"), { timeout: 15000 });
+    if (!res.ok) throw new Error("Could not load reviews that are due.");
     return res.json();
   }
 
@@ -744,6 +897,9 @@ const Api = (() => {
         questions: [currentQuestion],
         answers: [],
         currentQuestion,
+        completed: false,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
       });
       return {
         interview_id: interviewId,
@@ -769,6 +925,13 @@ const Api = (() => {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.error?.message || err.message || `Interview start failed (${res.status})`);
     }
+    return res.json();
+  }
+
+  async function getAdaptiveInterviewHistory() {
+    if (CONFIG.MOCK_MODE) return _mockAdaptiveInterviewHistory();
+    const res = await _fetch(_url("/api/v1/interviews/history"), { timeout: 15000 });
+    if (!res.ok) throw new Error("Could not load interview history");
     return res.json();
   }
 
@@ -805,6 +968,8 @@ const Api = (() => {
         }
         : null;
       state.currentQuestion = nextQuestion;
+      state.completed = !nextQuestion;
+      state.updated_at = new Date().toISOString();
       if (nextQuestion) state.questions.push(nextQuestion);
       _writeMockState("adaptive-interview", interviewId, state);
       return {
@@ -896,7 +1061,34 @@ const Api = (() => {
           objective: `Build practical understanding of ${topic.toLowerCase()} for ${role || "your target role"}.`,
           estimated_minutes: 90,
           practice_task: `Complete a small ${role || "role-focused"} exercise demonstrating ${topic.toLowerCase()}.`,
-          assessment: { type: "quiz", question_count: 5, pass_score: 4 },
+          practice: {
+            prompt: `Complete a small ${role || "role-focused"} exercise demonstrating ${topic.toLowerCase()}.`,
+            skill_tags: [topic],
+            difficulty: level || "beginner",
+            expected_evidence: `Explain or demonstrate what you learned about ${topic.toLowerCase()}.`,
+            hints: ["Break the task into one small step you can demonstrate.", "Explain why your result meets the learning objective."],
+            rubric: [
+              { criterion: "Addresses the practice prompt", points: 1 },
+              { criterion: "Shows evidence of the learning objective", points: 1 },
+              { criterion: "Explains the reasoning or result clearly", points: 1 },
+            ],
+          },
+          practice_attempts: [],
+          assessment: {
+            type: "short_answer",
+            version: 1,
+            question_count: 1,
+            pass_score: 6,
+            questions: [{
+              id: `day-${dayNumber}-v1-q1`,
+              prompt: `Explain one key idea in ${topic.toLowerCase()} and show how you would apply it.`,
+              skill_tags: [topic],
+              expected_evidence: `A clear example and explanation showing understanding of ${topic.toLowerCase()}.`,
+            }],
+          },
+          quiz_attempts: [],
+          completion: { practice_submitted: false, required_resource_completed: false, quiz_passed: false, completed: false },
+          status: "pending",
           resources: [{
             id: resourceId,
             resource_id: resourceId,
@@ -1005,6 +1197,7 @@ const Api = (() => {
         const resource = day?.resources.find(item => item.id === resourceId || item.resource_id === resourceId);
         if (!resource) throw new Error("Resource not found in this demo roadmap");
         resource.progress = { status, completed_at: status === "completed" ? new Date().toISOString() : null };
+        _refreshDemoDayCompletion(day);
         mockRoadmaps.set(chatId, roadmap);
         _writeMockState("roadmap", chatId, roadmap);
         return { ok: true, roadmap_id: roadmapId, resource_id: resourceId, day_id: roadmapDayId, status };
@@ -1021,6 +1214,113 @@ const Api = (() => {
     return res.json();
   }
 
+  async function submitRoadmapPractice(roadmapId, dayNumber, submissionText) {
+    if (CONFIG.MOCK_MODE) {
+      const roadmap = await getRoadmap(roadmapId);
+      const day = roadmap?.days?.find(item => item.day_number === dayNumber);
+      if (!day) throw new Error("Practice day not found in this demo roadmap");
+      const attempts = day.practice_attempts || (day.practice_attempts = []);
+      const attempt = {
+        attempt_id: `demo-attempt-${Date.now()}`,
+        attempt_number: attempts.length + 1,
+        submission_text: submissionText.trim(),
+        created_at: new Date().toISOString(),
+        status: "submitted",
+      };
+      attempts.push(attempt);
+      _refreshDemoDayCompletion(day);
+      for (const [chatId, value] of mockRoadmaps.entries()) {
+        if (value.id === roadmapId || value.roadmap_id === roadmapId) _writeMockState("roadmap", chatId, roadmap);
+      }
+      return { attempt, status: "submitted" };
+    }
+    const res = await _fetch(_url(`/api/v1/roadmaps/${encodeURIComponent(roadmapId)}/days/${dayNumber}/practice-attempts`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ submission_text: submissionText }),
+      timeout: 120000,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error?.message || "Could not save practice submission");
+    return data;
+  }
+
+  async function updateRoadmapDaySchedule(roadmapId, dayNumber, scheduledDate) {
+    if (CONFIG.MOCK_MODE) {
+      const roadmap = await getRoadmap(roadmapId);
+      const day = roadmap?.days?.find(item => Number(item.day_number) === Number(dayNumber));
+      if (!day) throw new Error("Schedule day not found in this demo roadmap");
+      day.scheduled_date = scheduledDate || null;
+      for (const [chatId, value] of mockRoadmaps.entries()) {
+        if (value.id === roadmapId || value.roadmap_id === roadmapId) _writeMockState("roadmap", chatId, roadmap);
+      }
+      return day;
+    }
+    const res = await _fetch(_url(`/api/v1/roadmaps/${encodeURIComponent(roadmapId)}/days/${dayNumber}/schedule`), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scheduled_date: scheduledDate || null }),
+      timeout: 15000,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error?.message || "Could not update the study day schedule");
+    return data;
+  }
+
+  async function submitRoadmapQuiz(roadmapId, dayNumber, { quizVersion, questionId, answerText }) {
+    if (CONFIG.MOCK_MODE) {
+      const roadmap = await getRoadmap(roadmapId);
+      const day = roadmap?.days?.find(item => item.day_number === dayNumber);
+      if (!day) throw new Error("Quiz day not found in this demo roadmap");
+      if (quizVersion !== day.assessment?.version || !day.assessment?.questions?.some(q => q.id === questionId)) {
+        throw new Error("This demo quiz changed. Reload the day and try again.");
+      }
+      const attempts = day.quiz_attempts || (day.quiz_attempts = []);
+      const attempt = {
+        attempt_id: `demo-quiz-attempt-${Date.now()}`,
+        attempt_number: attempts.length + 1,
+        quiz_version: quizVersion,
+        question_id: questionId,
+        answer_text: answerText.trim(),
+        feedback: "Demo mode does not grade quiz answers.",
+        score: null,
+        passed: false,
+        created_at: new Date().toISOString(),
+        demo: true,
+      };
+      attempts.push(attempt);
+      _refreshDemoDayCompletion(day);
+      for (const [chatId, value] of mockRoadmaps.entries()) {
+        if (value.id === roadmapId || value.roadmap_id === roadmapId) _writeMockState("roadmap", chatId, roadmap);
+      }
+      return { attempt, passed: false, completion: day.completion, demo: true };
+    }
+    const res = await _fetch(_url(`/api/v1/roadmaps/${encodeURIComponent(roadmapId)}/days/${dayNumber}/quiz-attempts`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quiz_version: quizVersion, question_id: questionId, answer_text: answerText }),
+      timeout: 30000,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || data.error?.message || "Could not save quiz answer");
+    return data;
+  }
+
+  function _refreshDemoDayCompletion(day) {
+    const requiredResources = (day.resources || []).filter(resource => resource.is_primary);
+    const practiceSubmitted = Boolean(day.practice_attempts?.length);
+    const resourceCompleted = requiredResources.every(resource => resource.progress?.status === "completed");
+    const quizPassed = Boolean(day.quiz_attempts?.some(attempt => attempt.passed));
+    day.completion = {
+      practice_submitted: practiceSubmitted,
+      required_resource_completed: resourceCompleted,
+      quiz_passed: quizPassed,
+      completed: practiceSubmitted && resourceCompleted && quizPassed,
+    };
+    day.status = day.completion.completed ? "completed" :
+      (practiceSubmitted || day.quiz_attempts?.length ? "in_progress" : "pending");
+  }
+
   async function verifyResourceUrl(url) {
     if (CONFIG.MOCK_MODE) return { valid: Boolean(url), canonical_url: url };
     const res = await _fetch(_url("/api/v1/resources/verify"), {
@@ -1033,6 +1333,110 @@ const Api = (() => {
     return res.json();
   }
 
+  async function getStudentProfile() {
+    if (CONFIG.MOCK_MODE) return _mockStudentProfile();
+    const res = await _fetch(_url("/api/v1/profile"), { method: "GET", timeout: 15000 });
+    if (!res.ok) throw new Error("Could not load your learning profile.");
+    return res.json();
+  }
+
+  async function setStudentProfileConsent(enabled) {
+    if (CONFIG.MOCK_MODE) {
+      const profile = _mockStudentProfile();
+      profile.evidence_profile_enabled = Boolean(enabled);
+      _writeMockState("profile", MOCK_PROFILE_ID, profile);
+      return { evidence_profile_enabled: profile.evidence_profile_enabled };
+    }
+    const res = await _fetch(_url("/api/v1/profile/consent"), {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: Boolean(enabled) }), timeout: 15000,
+    });
+    if (!res.ok) throw new Error("Could not update your profile preference.");
+    return res.json();
+  }
+
+  async function downloadPersonalData() {
+    if (CONFIG.MOCK_MODE) return new Blob([JSON.stringify({ profile: _mockStudentProfile(), goals: _mockStudentGoals() }, null, 2)], { type: "application/json" });
+    const res = await _fetch(_url("/api/v1/profile/export"), { method: "GET", timeout: 30000 });
+    if (!res.ok) throw new Error("Could not export your account data.");
+    return res.blob();
+  }
+
+  async function clearStudentEvidence() {
+    if (CONFIG.MOCK_MODE) {
+      const profile = _mockStudentProfile();
+      profile.evidence_profile_enabled = false;
+      profile.stats = { concepts_completed: 0, concepts_in_progress: 0, active_roadmaps: 0, completed_roadmaps: 0 };
+      profile.skills = []; profile.interviews = []; profile.concept_evidence = [];
+      profile.reviews_due = []; profile.reviews_upcoming = []; profile.activity = []; profile.learning_checks = [];
+      _writeMockState("profile", MOCK_PROFILE_ID, profile);
+      _removeMockState("reviews", MOCK_PROFILE_ID);
+      return { evidence_profile_enabled: false, deleted: {} };
+    }
+    const res = await _fetch(_url("/api/v1/profile/evidence"), { method: "DELETE", timeout: 20000 });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error?.message || "Could not clear your assessment evidence.");
+    return data;
+  }
+
+  async function getStudentGoals() {
+    if (CONFIG.MOCK_MODE) return { goals: _mockStudentGoals() };
+    const res = await _fetch(_url("/api/v1/profile/goals"), { timeout: 10000 });
+    if (!res.ok) throw new Error("Could not load your learning goals.");
+    return res.json();
+  }
+
+  async function createStudentGoal({ title, targetDate }) {
+    if (CONFIG.MOCK_MODE) {
+      const goals = _mockStudentGoals();
+      const goal = { id: `demo_goal_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, title: String(title || "").trim(), target_date: targetDate || null, status: "active", created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+      goals.unshift(goal);
+      _writeMockState("goals", MOCK_PROFILE_ID, goals);
+      return goal;
+    }
+    const res = await _fetch(_url("/api/v1/profile/goals"), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, target_date: targetDate || null }), timeout: 10000,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error?.message || "Could not save your goal.");
+    return data.goal;
+  }
+
+  async function updateStudentGoal(goalId, fields) {
+    if (CONFIG.MOCK_MODE) {
+      const goals = _mockStudentGoals();
+      const goal = goals.find(item => item.id === goalId);
+      if (!goal) throw new Error("Goal not found.");
+      if (Object.hasOwn(fields, "title")) goal.title = String(fields.title || "").trim();
+      if (Object.hasOwn(fields, "status")) goal.status = fields.status;
+      if (Object.hasOwn(fields, "target_date")) goal.target_date = fields.target_date;
+      goal.updated_at = new Date().toISOString();
+      _writeMockState("goals", MOCK_PROFILE_ID, goals);
+      return goal;
+    }
+    const res = await _fetch(_url(`/api/v1/profile/goals/${encodeURIComponent(goalId)}`), {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fields), timeout: 10000,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error?.message || "Could not update your goal.");
+    return data.goal;
+  }
+
+  async function deleteStudentGoal(goalId) {
+    if (CONFIG.MOCK_MODE) {
+      const goals = _mockStudentGoals();
+      const nextGoals = goals.filter(item => item.id !== goalId);
+      if (nextGoals.length === goals.length) throw new Error("Goal not found.");
+      _writeMockState("goals", MOCK_PROFILE_ID, nextGoals);
+      return { deleted: true, goal_id: goalId };
+    }
+    const res = await _fetch(_url(`/api/v1/profile/goals/${encodeURIComponent(goalId)}`), { method: "DELETE", timeout: 10000 });
+    if (!res.ok) throw new Error("Could not delete your goal.");
+    return res.json();
+  }
+
   return {
     generate, getUsage, saveMessage, getMessages,
     fetchProgress, resetSession, deleteSession,
@@ -1041,8 +1445,11 @@ const Api = (() => {
     getWeekendStatus,
     // Blueprint v1
     createLearningSession, getLearningSession, getLearningSessionForChat, getConcept, updateConceptProgress,
+    submitConceptReview, getDueConceptReviews,
     requestVisual, getVisualJobStatus, getConceptVisuals,
-    startAdaptiveInterview, submitAdaptiveAnswer, getAdaptiveReport, resetAdaptiveInterview,
-    createEnrichedRoadmap, getRoadmap, getRoadmapForChat, getRoadmapDay, updateRoadmapProgress, verifyResourceUrl,
+    startAdaptiveInterview, getAdaptiveInterviewHistory, submitAdaptiveAnswer, getAdaptiveReport, resetAdaptiveInterview,
+    getStudentProfile, setStudentProfileConsent, downloadPersonalData, clearStudentEvidence,
+    getStudentGoals, createStudentGoal, updateStudentGoal, deleteStudentGoal,
+    createEnrichedRoadmap, getRoadmap, getRoadmapForChat, getRoadmapDay, updateRoadmapProgress, updateRoadmapDaySchedule, submitRoadmapPractice, submitRoadmapQuiz, verifyResourceUrl,
   };
 })();
